@@ -23,19 +23,24 @@ jobs:
     env:
       BUILD_NUMBER: ${{ github.run_number }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v5
         with:
           node-version: 20
           cache: npm
 
-      - uses: actions/setup-java@v4
+      - uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: '21'
 
-      - uses: android-actions/setup-android@v3
+      # Android SDK مثبّت مسبقًا على ubuntu-latest (ANDROID_HOME). نقبل الرخص فقط ليستطيع Gradle تنزيل أي حزمة ناقصة.
+      - name: Android SDK licenses
+        run: |
+          SDKM="$(ls -d "$ANDROID_HOME"/cmdline-tools/*/bin/sdkmanager 2>/dev/null | sort -V | tail -1)"
+          echo "ANDROID_HOME=$ANDROID_HOME sdkmanager=$SDKM"
+          if [ -n "$SDKM" ]; then yes | "$SDKM" --licenses > /dev/null || true; fi
 
       - name: Gradle cache
         uses: actions/cache@v4

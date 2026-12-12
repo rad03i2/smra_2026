@@ -1,6 +1,6 @@
 node_modules/
 # مشروع أندرويد يُولَّد في CI (npx cap add android + scripts/patch-android.sh)
-android/
+/android/
 tests/e2e/shots/
 *.keystore
 *.jks

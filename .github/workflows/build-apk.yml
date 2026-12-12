@@ -1,0 +1,84 @@
+# بناء APK ونشره في GitHub Releases (القسم 19).
+# المفتاح الثابت: انظر scripts/ci-keystore.sh — يكفي سر واحد KEYSTORE_PASS (كلمة يختارها صاحب المستودع).
+name: build-apk
+
+on:
+  push:
+    branches: [main, 'claude/**']
+    paths-ignore: ['**/*.md', 'branding/icon-preview.png']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+# بناء واحد في كل مرة (حتى لا يولّد بناءان متزامنان مفتاحين مختلفين في أول تشغيل)
+concurrency:
+  group: build-apk
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    env:
+      BUILD_NUMBER: ${{ github.run_number }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - uses: android-actions/setup-android@v3
+
+      - name: Gradle cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: gradle-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
+          restore-keys: gradle-${{ runner.os }}-
+
+      - name: Install
+        run: npm ci
+
+      - name: Unit tests
+        run: npm test
+
+      - name: Capacitor android
+        run: |
+          [ -d android ] || npx cap add android
+          npx cap sync android
+
+      - name: Signing key
+        env:
+          KEYSTORE_B64: ${{ secrets.KEYSTORE_B64 }}
+          KEYSTORE_PASS: ${{ secrets.KEYSTORE_PASS }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          GH_TOKEN: ${{ github.token }}
+        run: bash scripts/ci-keystore.sh
+
+      - name: Patch android
+        run: bash scripts/patch-android.sh
+
+      - name: Build APK
+        working-directory: android
+        run: ./gradlew --no-daemon --stacktrace assembleRelease
+
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash scripts/ci-release.sh
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: gas-agent-${{ github.run_number }}
+          path: android/app/build/outputs/apk/release/app-release.apk
+          retention-days: 7

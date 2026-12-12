@@ -1,0 +1,12 @@
+{
+  "appId": "com.gasagent.app",
+  "appName": "وكيل الغاز",
+  "webDir": "www",
+  "android": {
+    "backgroundColor": "#065f46",
+    "allowMixedContent": false,
+    "captureInput": false,
+    "webContentsDebuggingEnabled": false
+  },
+  "plugins": {}
+}

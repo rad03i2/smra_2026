@@ -1,0 +1,204 @@
+// الموجّه (hash routing)، الرسم المجمّع، الثيم، زر الرجوع في أندرويد، والإقلاع.
+import * as store from './store.js';
+import * as ui from './ui.js';
+import { icon, toast } from './ui.js';
+import { esc } from './util.js';
+import { ROUTES } from './views.js';
+import { bindForms, actions, forms } from './forms.js';
+import * as util from './util.js';
+
+const $ = (id) => document.getElementById(id);
+const html = document.documentElement;
+const Cap = window.Capacitor || null;
+const Plugins = (Cap && Cap.Plugins) || {};
+const isNative = !!(Cap && Cap.isNativePlatform && Cap.isNativePlatform());
+
+/* ---------------- حالة الشاشات (تُستعاد عند الرجوع: الفلتر، البحث، التمرير) ---------------- */
+const viewState = {};
+function state(key, defaults) {
+  if (!viewState[key]) viewState[key] = Object.assign({}, defaults || {});
+  return viewState[key];
+}
+
+/* ---------------- الموجّه ---------------- */
+// #/  #/customers  #/customer/<id>  #/stock  #/more  #/settings  #/dev
+const ROOTS = ['home', 'customers', 'stock', 'more'];
+function parseRoute() {
+  const h = (location.hash || '#/').replace(/^#\/?/, '');
+  const parts = h.split('/').filter(Boolean).map(decodeURIComponent);
+  const name = parts[0] || 'home';
+  return { name: ROUTES[name] ? name : 'home', params: parts.slice(1), key: h || 'home' };
+}
+const stack = []; // مكدّس تنقّل داخلي (لا نعتمد على تاريخ المتصفح)
+function go(path, opts) {
+  opts = opts || {};
+  const cur = location.hash || '#/';
+  if (path === cur) return;
+  saveScroll();
+  const name = path.replace(/^#\/?/, '').split('/')[0] || 'home';
+  if (ROOTS.indexOf(name) >= 0) stack.length = 0; // التبويبات الرئيسية لا تكدّس
+  else if (!opts.replace) stack.push(cur);
+  location.replace(path);
+}
+function back() {
+  if (ui.closeTopSheet()) return true;
+  if (stack.length) {
+    saveScroll();
+    location.replace(stack.pop());
+    return true;
+  }
+  if (parseRoute().name !== 'home') {
+    saveScroll();
+    location.replace('#/');
+    return true;
+  }
+  return false;
+}
+
+let exitArmed = 0;
+function onBackButton() {
+  if (back()) return;
+  const t = Date.now();
+  if (t - exitArmed < 2000 && Plugins.App) {
+    Plugins.App.exitApp();
+    return;
+  }
+  exitArmed = t;
+  toast('اضغط مرة أخرى للخروج', { ms: 2000 });
+}
+
+/* ---------------- الرسم ---------------- */
+let rafId = 0;
+let deferred = false;
+let lastKey = null;
+function isTyping() {
+  const a = document.activeElement;
+  return !!(a && (a.tagName === 'INPUT' || a.tagName === 'TEXTAREA') && $('view').contains(a));
+}
+// soft: لا ترسم أثناء الكتابة في حقل (حتى لا يضيع النص والتركيز) — تؤجَّل لحين مغادرة الحقل
+function schedule(soft) {
+  if (soft && isTyping()) {
+    deferred = true;
+    return;
+  }
+  if (rafId) return;
+  rafId = requestAnimationFrame(() => {
+    rafId = 0;
+    render();
+  });
+}
+document.addEventListener('focusout', () => {
+  if (!deferred) return;
+  deferred = false;
+  setTimeout(() => schedule(true), 0);
+});
+
+function saveScroll() {
+  if (lastKey) state('scroll:' + lastKey).y = window.pageYOffset || 0;
+}
+
+function topbar(v, r) {
+  const backBtn = v.back || ROOTS.indexOf(r.name) < 0
+    ? `<button class="tb-btn" data-act="nav-back" aria-label="رجوع">${icon('arrow-right')}</button>` : '';
+  const tools = v.back ? '' :
+    `<button class="tb-btn" data-act="soon" aria-label="بحث شامل">${icon('search')}</button>` +
+    `<button class="tb-btn" data-act="soon" aria-label="التذكيرات">${icon('bell')}</button>`;
+  $('top').innerHTML = `<div class="topbar">${backBtn}<div class="title">${esc(v.title || '')}</div>${tools}</div>`;
+}
+
+function tabsHtml() {
+  const t = (id, ic, label) => `<button class="tab" data-tab="${id}" data-href="#/${id === 'home' ? '' : id}">${icon(ic)}<span>${label}</span></button>`;
+  return t('home', 'home', 'الرئيسية') + t('customers', 'users', 'الزبائن') +
+    `<button class="tab tab-rec" data-act="rec" aria-label="سجّل"><span class="rec-dot">${icon('bolt')}</span><span>سجّل</span></button>` +
+    t('stock', 'stock', 'المخزون') + t('more', 'more', 'المزيد');
+}
+
+function render() {
+  const r = parseRoute();
+  let v;
+  try {
+    v = ROUTES[r.name](r.params, ctx);
+  } catch (e) {
+    console.error(e);
+    v = { tab: 'home', title: 'خطأ', html: `<div class="note warn">${icon('alert')}<span>تعذّر عرض الشاشة: ${esc(e.message)}</span></div>` };
+  }
+  const changed = r.key !== lastKey;
+  topbar(v, r);
+  const view = $('view');
+  view.innerHTML = `<div class="wrap${changed ? ' page-in' : ''}">${v.html}</div>`;
+  ui.hydrateMoney(view);
+  Array.prototype.forEach.call(document.querySelectorAll('#tabs [data-tab]'), (b) => {
+    b.classList.toggle('on', b.getAttribute('data-tab') === v.tab);
+  });
+  if (changed) {
+    lastKey = r.key;
+    const s = viewState['scroll:' + r.key];
+    window.scrollTo(0, s ? s.y : 0);
+  }
+}
+
+/* ---------------- الثيم وأشرطة النظام ---------------- */
+const mq = window.matchMedia ? window.matchMedia('(prefers-color-scheme: dark)') : null;
+function applyTheme() {
+  const s = store.getSettings();
+  let t = s.theme || 'auto';
+  if (t === 'auto') t = mq && mq.matches ? 'dark' : 'light';
+  html.setAttribute('data-theme', t);
+  html.setAttribute('data-fs', String(s.fs || 1));
+  const meta = document.querySelector('meta[name=theme-color]');
+  if (meta) meta.setAttribute('content', '#065f46');
+  if (Plugins.Droid) {
+    Plugins.Droid.setBars({ status: '#065f46', nav: t === 'dark' ? '#121c18' : '#ffffff', lightNav: t !== 'dark' }).catch(() => {});
+  }
+  schedule();
+}
+if (mq) {
+  const onMq = () => { if (store.getSettings().theme === 'auto') applyTheme(); };
+  if (mq.addEventListener) mq.addEventListener('change', onMq);
+  else if (mq.addListener) mq.addListener(onMq);
+}
+
+/* ---------------- السياق المشترك للنماذج والشاشات ---------------- */
+const ctx = {
+  go, back, schedule, render, state, applyTheme, isNative,
+  appInfo: { build: '', version: '' },
+  closeSheetOf(el) {
+    const s = ui.topSheet();
+    if (s && (!el || s.el === el)) s.close('done');
+  },
+};
+actions['nav-back'] = () => back();
+
+/* ---------------- الإقلاع ---------------- */
+async function boot() {
+  $('tabs').innerHTML = tabsHtml();
+  ui.initUi();
+  bindForms(ctx);
+  await Promise.all([store.open(), ui.loadSprite()]);
+  store.on(() => schedule(true));
+  applyTheme();
+  window.addEventListener('hashchange', () => schedule());
+  render();
+  if (store.status.memOnly) toast('تحذير: التخزين غير متاح — البيانات لن تُحفظ!', { kind: 'err', ms: 8000 });
+  if (store.status.recovered) toast(`استُعيدت ${store.status.recovered} حركة من المرآة بعد انقطاع مفاجئ`, { kind: 'ok', ms: 5000 });
+
+  if (Plugins.App) {
+    Plugins.App.addListener('backButton', onBackButton);
+    Plugins.App.getInfo().then((i) => {
+      ctx.appInfo = { build: i.build, version: i.version };
+      schedule(true);
+    }).catch(() => {});
+  }
+  // في المتصفح (للاختبار): Escape = زر الرجوع
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') onBackButton();
+  });
+}
+
+// للاختبار (Playwright): البذر السريع والتحقق من الأرقام
+window.__app = { store, ui, util, ctx, actions, forms, isNative };
+
+boot().catch((e) => {
+  console.error(e);
+  $('view').innerHTML = `<div class="note warn" style="margin:80px 16px">تعذّر تشغيل التطبيق: ${esc(e.message || e)}</div>`;
+});

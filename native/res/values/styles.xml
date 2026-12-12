@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- يستبدله scripts/patch-android.sh بقالب Capacitor. شاشة البداية بـ SplashScreen API (أندرويد 12+ وتوافقي لما قبله). -->
+<resources>
+    <style name="AppTheme" parent="Theme.AppCompat.Light.DarkActionBar">
+        <item name="colorPrimary">@color/gas_primary</item>
+        <item name="colorPrimaryDark">@color/gas_dark</item>
+        <item name="colorAccent">@color/gas_primary</item>
+    </style>
+
+    <style name="AppTheme.NoActionBar" parent="Theme.AppCompat.DayNight.NoActionBar">
+        <item name="windowActionBar">false</item>
+        <item name="windowNoTitle">true</item>
+        <item name="android:background">@null</item>
+        <item name="android:windowBackground">@color/gas_dark</item>
+        <item name="android:statusBarColor">@color/gas_dark</item>
+        <item name="android:navigationBarColor">@color/gas_dark</item>
+    </style>
+
+    <style name="AppTheme.NoActionBarLaunch" parent="Theme.SplashScreen">
+        <item name="windowSplashScreenBackground">@color/gas_dark</item>
+        <item name="windowSplashScreenAnimatedIcon">@mipmap/ic_launcher_foreground</item>
+        <item name="postSplashScreenTheme">@style/AppTheme.NoActionBar</item>
+        <item name="android:statusBarColor">@color/gas_dark</item>
+        <item name="android:navigationBarColor">@color/gas_dark</item>
+    </style>
+</resources>

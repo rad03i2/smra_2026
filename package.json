@@ -1,0 +1,28 @@
+{
+  "name": "gas-agent",
+  "version": "0.1.0",
+  "private": true,
+  "description": "وكيل الغاز — تطبيق أندرويد لمتجول بيع قناني الغاز (Capacitor + HTML/CSS/JS بلا bundler)",
+  "type": "module",
+  "scripts": {
+    "serve": "cd www && python3 -m http.server 8765",
+    "test": "node --test tests/*.test.mjs",
+    "e2e": "node tests/e2e/run.mjs",
+    "icons": "node scripts/build-icons.mjs",
+    "fonts": "node scripts/copy-fonts.mjs",
+    "app-icon": "node scripts/build-app-icon.mjs"
+  },
+  "dependencies": {
+    "@capacitor/android": "^7.6.11",
+    "@capacitor/app": "^7.1.2",
+    "@capacitor/cli": "^7.6.11",
+    "@capacitor/core": "^7.6.11"
+  },
+  "devDependencies": {
+    "@fontsource/cairo": "^5.3.1",
+    "@material-symbols/svg-400": "^0.51.0",
+    "@tabler/icons": "^3.57.0",
+    "acorn": "^8.19.2",
+    "sharp": "^0.35.6"
+  }
+}

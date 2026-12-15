@@ -1,0 +1,230 @@
+// طبقة المجال: تربط store بـ calc وparser. القراءات مخزّنة مؤقتًا حتى أول كتابة (store.ver()).
+// كل تسجيل حركة = كتابة ذرّية واحدة (مع زبون/معمل جديد إن وُجد) + سطر في سجل النشاط + رمز تراجع.
+import * as store from './store.js';
+import { compute, priceFor, costFor, planPeriod, effect } from './calc.js';
+import { buildIndex } from './parser.js';
+import { describe } from './kinds.js';
+import { dayKey, normAr, now } from './util.js';
+
+export const WALKIN_NAME = 'زبون عابر';
+
+function memo(fn) {
+  let v = -1, val;
+  return () => {
+    if (v !== store.ver()) { v = store.ver(); val = fn(); }
+    return val;
+  };
+}
+
+/** الزبائن الظاهرون (بلا «زبون عابر» الداخلي) */
+export const customers = memo(() => store.all('customers').filter((c) => !c.walkIn));
+export const factories = memo(() => store.all('factories'));
+export const regions = memo(() => store.all('regions').slice().sort((a, b) => (a.order || 0) - (b.order || 0) || a.name.localeCompare(b.name)));
+
+/** الفهرس الكامل لكل الأرقام (القسم 6): مرور واحد، يُعاد عند أي كتابة */
+export const ix = memo(() => compute({
+  customers: store.all('customers'),
+  factories: store.all('factories'),
+  movements: store.all('movements'),
+  settings: store.getSettings(),
+}, { now: now() }));
+
+export function cust(id) { return id ? store.get('customers', id) : null; }
+export function custName(id) {
+  const c = cust(id);
+  return c ? c.name : '';
+}
+export function fac(id) { return id ? store.get('factories', id) : null; }
+export function facName(id) {
+  const f = fac(id);
+  return f ? f.name : '';
+}
+export function regionName(id) {
+  const r = id ? store.get('regions', id) : null;
+  return r && !r.deleted ? r.name : '';
+}
+export function whoOf(m) {
+  if (m.customerId) { const c = cust(m.customerId); return c ? c.name : ''; }
+  if (m.factoryId) return facName(m.factoryId);
+  return '';
+}
+export function cstat(id) {
+  const r = ix().cust[id];
+  return r || { B: 0, H: 0, status: 'clear', lastAt: 0, lastSaleAt: 0, debtDays: 0, need: null };
+}
+export function fstat(id) {
+  return ix().fac[id] || { FB: 0, AF: 0, sent: 0, recv: 0 };
+}
+
+/** آخر الزبائن تعاملًا (لشرائح الاختيار السريع) */
+export function recentCustomers(n) {
+  const st = ix().cust;
+  return customers().filter((c) => st[c.id] && st[c.id].lastAt)
+    .sort((a, b) => st[b.id].lastAt - st[a.id].lastAt).slice(0, n || 5);
+}
+
+/** بحث الزبائن بالاسم أو الهاتف أو الاسم المستعار */
+export function searchCustomers(q, list) {
+  const n = normAr(q || '');
+  if (!n) return list || customers();
+  const digits = n.replace(/\D/g, '');
+  return (list || customers()).filter((c) => {
+    if (normAr(c.name).indexOf(n) >= 0) return true;
+    if (digits.length >= 3 && c.phone && String(c.phone).replace(/\D/g, '').indexOf(digits) >= 0) return true;
+    return (c.aliases || []).some((a) => normAr(a).indexOf(n) >= 0);
+  });
+}
+
+/** سياق المحلّل: الفهارس تُبنى مرة وتُعاد عند تغيّر الزبائن/المعامل فقط */
+let pcache = { k: '', custIndex: null, facIndex: null };
+export function parseCtx() {
+  const cs = customers();
+  const st = ix().cust;
+  const k = cs.length + ':' + factories().length + ':' + cs.map((c) => c.updatedAt).reduce((a, b) => Math.max(a, b), 0) + ':' + factories().map((f) => f.updatedAt).reduce((a, b) => Math.max(a, b), 0);
+  if (pcache.k !== k) {
+    pcache = {
+      k,
+      custIndex: buildIndex(cs.map((c) => ({ id: c.id, name: c.name, aliases: c.aliases, lastAt: (st[c.id] && st[c.id].lastAt) || 0 }))),
+      facIndex: buildIndex(factories(), true),
+    };
+  }
+  return {
+    customers: cs, factories: factories(), custIndex: pcache.custIndex, facIndex: pcache.facIndex,
+    settings: store.getSettings(), now: now(), balanceOf: (id) => cstat(id).B,
+  };
+}
+
+/* ---------------- الأسعار ---------------- */
+export function typeId() { return store.getSettings().defaultTypeId || ''; }
+export function priceNow(customer, at, noEmpty) {
+  return priceFor(store.all('prices'), { customer, day: dayKey(at || now()), typeId: typeId(), noEmpty: !!noEmpty });
+}
+export function costNow(at, factoryId) {
+  return costFor(store.all('fillPrices'), { day: dayKey(at || now()), factoryId });
+}
+export function currentPeriod(table, filter) {
+  const day = dayKey(now());
+  const list = store.all(table).filter((p) => !filter || filter(p));
+  return list.filter((p) => p.from <= day && (!p.to || day <= p.to)).sort((a, b) => (a.from < b.from ? 1 : -1))[0] || null;
+}
+
+/** حفظ فترة سعر: يغلق المفتوحة السابقة، ويرفض التداخل برسالة واضحة */
+export async function savePeriod(table, rec, logText) {
+  const plan = planPeriod(store.all(table), rec);
+  if (!plan.ok) return { error: plan.error };
+  const changes = [{ table, rec }];
+  plan.close.forEach((c) => changes.push({ table, rec: Object.assign({}, store.get(table, c.id), { to: c.to }) }));
+  plan.replace.forEach((id) => changes.push({ table, rec: Object.assign({}, store.get(table, id), { deleted: true, deletedAt: now() }) }));
+  const r = await store.write(changes, { log: { text: logText, kind: table } });
+  return { rec: r.recs[0], undo: r.undo };
+}
+
+/* ---------------- «زبون عابر» الداخلي ---------------- */
+function walkInRec() {
+  return store.allRaw('customers').find((c) => c.walkIn && !c.deleted) || null;
+}
+
+/* ---------------- تسجيل الحركات ---------------- */
+const SNAP = ['kind', 'at', 'customerId', 'factoryId', 'typeId', 'full', 'empty', 'unitPrice', 'unitCost', 'amount', 'paid', 'discount',
+  'note', 'source', 'cmdText', 'opening', 'cashless', 'category'];
+
+function clean(m) {
+  const o = {};
+  SNAP.forEach((k) => {
+    const v = m[k];
+    if (v === undefined || v === null || v === '') return;
+    o[k] = v;
+  });
+  ['full', 'empty', 'amount', 'paid', 'discount', 'unitPrice', 'unitCost'].forEach((k) => {
+    if (o[k] != null) o[k] = Math.round(+o[k] || 0);
+  });
+  return o;
+}
+
+/**
+ * يسجّل حركة جديدة. mv = حقول الحركة. opts = { newCustomer: {name, ...}, newFactory: {name}, walkIn: true }
+ * يرجع { rec, undo, who }
+ */
+export async function record(mv, opts) {
+  opts = opts || {};
+  const changes = [];
+  const m = clean(mv);
+  if (!m.at) m.at = now();
+  if (!m.typeId) m.typeId = typeId();
+  if (!m.source) m.source = 'form';
+  let who = '';
+  if (opts.newCustomer && opts.newCustomer.name) {
+    const c = store.stampNew(Object.assign({ type: 'home' }, opts.newCustomer));
+    changes.push({ table: 'customers', rec: c });
+    m.customerId = c.id; who = c.name;
+  } else if (opts.walkIn) {
+    let w = walkInRec();
+    if (!w) { w = store.stampNew({ name: WALKIN_NAME, walkIn: true, type: 'other' }); changes.push({ table: 'customers', rec: w }); }
+    m.customerId = w.id; who = WALKIN_NAME;
+  }
+  if (opts.newFactory && opts.newFactory.name) {
+    const f = store.stampNew(opts.newFactory);
+    changes.push({ table: 'factories', rec: f });
+    m.factoryId = f.id; who = f.name;
+  }
+  if (!who) who = m.customerId ? custName(m.customerId) : (m.factoryId ? facName(m.factoryId) : '');
+  changes.unshift({ table: 'movements', rec: m });
+  const r = await store.write(changes, { log: { text: describe(m, who), kind: m.kind } });
+  return { rec: r.recs[0], undo: r.undo, who };
+}
+
+/** تعديل حركة موجودة (كل الأرصدة تُصحَّح تلقائيًا لأنها مشتقة) */
+export async function updateMove(id, patch) {
+  const cur = store.get('movements', id);
+  if (!cur) throw new Error('الحركة غير موجودة');
+  const m = Object.assign({}, cur, clean(Object.assign({}, cur, patch)));
+  ['unitPrice', 'unitCost', 'discount', 'note', 'cashless'].forEach((k) => {
+    if (patch[k] === null || patch[k] === '') delete m[k];
+  });
+  const who = whoOf(m);
+  const r = await store.write([{ table: 'movements', rec: m }], { log: { text: 'تعديل: ' + describe(m, who), kind: m.kind } });
+  return { rec: r.recs[0], undo: r.undo, who };
+}
+
+export async function removeMove(id) {
+  const m = store.get('movements', id);
+  if (!m) return null;
+  return store.remove('movements', id, { log: { text: 'حذف: ' + describe(m, whoOf(m)), kind: m.kind } });
+}
+
+/** أثر الحركة على رصيد الزبون (لحساب «الرصيد قبل» عند تعديل حركة قديمة) */
+export function moveEffect(m) { return effect(m); }
+
+/* ---------------- الزبائن ---------------- */
+/**
+ * إنشاء/تعديل زبون. openings (عند الإنشاء فقط) = { debt, credit, held } ← حركات افتتاحية (5.3).
+ */
+export async function saveCustomer(rec, openings) {
+  const isNew = !rec.id;
+  const c = isNew ? store.stampNew(rec) : Object.assign({}, store.get('customers', rec.id), rec);
+  const changes = [{ table: 'customers', rec: c }];
+  const o = openings || {};
+  const at = now();
+  const base = { at, customerId: c.id, typeId: typeId(), opening: true, source: 'form' };
+  if (o.debt > 0) changes.push({ table: 'movements', rec: Object.assign({ kind: 'debt', amount: o.debt, note: 'دين سابق' }, base) });
+  if (o.credit > 0) changes.push({ table: 'movements', rec: Object.assign({ kind: 'credit', amount: o.credit, cashless: true, note: 'له علينا سابقًا' }, base) });
+  if (o.held > 0) changes.push({ table: 'movements', rec: Object.assign({ kind: 'sale_noempty', full: o.held, amount: 0, paid: 0, note: 'أمانة سابقة' }, base) });
+  const r = await store.write(changes, { log: { text: (isNew ? 'زبون جديد: ' : 'تعديل زبون: ') + c.name, kind: 'customer' } });
+  return { rec: r.recs[0], undo: r.undo };
+}
+
+export async function deleteCustomer(id) {
+  const c = store.get('customers', id);
+  return store.remove('customers', id, { log: { text: 'حذف زبون: ' + (c ? c.name : ''), kind: 'customer' } });
+}
+
+/** الحركات (المحسوبة) لزبون أو معمل، مرتبة زمنيًا */
+export function movesOf(field, id) {
+  return ix().moves.filter((m) => m[field] === id);
+}
+
+/** هل يوجد زبون بالاسم نفسه؟ (تحذير لا منع) */
+export function sameName(name, exceptId) {
+  const n = normAr(name);
+  return customers().find((c) => c.id !== exceptId && normAr(c.name) === n) || null;
+}

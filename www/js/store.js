@@ -184,6 +184,8 @@ function stamp(rec) {
   if (r.deleted == null) r.deleted = false;
   return r;
 }
+// سجل جديد بمعرّف جاهز (ليُشار إليه من سجل آخر في الكتابة الذرّية نفسها)
+export function stampNew(rec) { return stamp(rec); }
 const clone = (o) => (o == null ? null : JSON.parse(JSON.stringify(o)));
 
 // يكتب مجموعة سجلات في معاملة واحدة (+ سطر سجل النشاط) ثم يحدّث الذاكرة.
@@ -328,4 +330,40 @@ export function snapshot() {
   delete s.lockHash; delete s.lockSalt; // لا يُنسخ رمز القفل
   data.settings = s;
   return { app: 'gas-agent', schemaVer: SCHEMA_VER, at: now(), data };
+}
+
+/* ---------------- الاستعادة (backup.js) ---------------- */
+// استبدال كامل: يمسح كل الجداول ويكتب بيانات النسخة في معاملة واحدة. رمز القفل الحالي يبقى.
+export async function replaceAll(data) {
+  const keep = { lockHash: settings.lockHash, lockSalt: settings.lockSalt, lock: settings.lock };
+  const ns = Object.assign({}, DEFAULT_SETTINGS, data.settings || {}, keep, { schemaVer: SCHEMA_VER });
+  delete ns.id;
+  if (!memOnly) {
+    const t = tx(TABLES.concat([META]), 'readwrite');
+    TABLES.forEach((name) => {
+      const os = t.objectStore(name);
+      os.clear();
+      (data[name] || []).forEach((r) => { if (r && r.id) os.put(r); });
+    });
+    t.objectStore(META).put(Object.assign({ id: 'settings' }, ns));
+    await done(t);
+  }
+  TABLES.forEach((name) => {
+    mem[name] = new Map();
+    (data[name] || []).forEach((r) => { if (r && r.id) mem[name].set(r.id, r); });
+  });
+  settings = ns;
+  // المرآة تخص البيانات القديمة: تُفرَّغ حتى لا تُعاد حركات النسخة السابقة عند الإقلاع
+  try { localStorage.setItem(WAL_KEY, '[]'); } catch (e) { /* لا شيء */ }
+  await seed();
+  mirrorEarly();
+  version++;
+  emit({ type: 'replace', tables: TABLES });
+}
+
+// دمج: سجلات جاهزة (بطوابعها الأصلية) تُكتب كما هي في معاملة واحدة مع سطر سجل
+export async function mergeAll(changes, logText) {
+  const logRec = logText ? makeLog({ text: logText, kind: 'backup' }, []) : null;
+  await commit(changes, logRec);
+  emit({ type: 'merge', tables: TABLES });
 }

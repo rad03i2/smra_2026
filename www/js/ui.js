@@ -99,6 +99,7 @@ export function openSheet(o) {
       closed = true;
       const i = sheets.indexOf(s);
       if (i >= 0) sheets.splice(i, 1);
+      if (!sheets.length) document.documentElement.classList.remove('sheet-open');
       const ae = document.activeElement;
       if (ae && el.contains(ae)) ae.blur();
       el.classList.remove('in');
@@ -111,6 +112,7 @@ export function openSheet(o) {
     },
   };
   sheets.push(s);
+  document.documentElement.classList.add('sheet-open');
   scrim.addEventListener('click', () => s.close('scrim'));
   el.querySelector('[data-sheet-close]').addEventListener('click', () => s.close('x'));
   dragToClose(s);

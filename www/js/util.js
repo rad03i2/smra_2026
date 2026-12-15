@@ -169,6 +169,12 @@ export function fmtDate(ms, full) {
   return full || d.getFullYear() !== new Date().getFullYear() ? `${s}/${d.getFullYear()}` : s;
 }
 // "7:25 م" (12 ساعة)
+// 'YYYY-MM-DD' ← '15/12/2026' (مفاتيح الأيام لا تُعرض خامًا: تنقلب في RTL)
+export function fmtDay(dk, full) {
+  const m = /^(\d{4})-(\d\d)-(\d\d)$/.exec(dk || '');
+  if (!m) return dk || '';
+  return fmtDate(new Date(+m[1], +m[2] - 1, +m[3]).getTime(), full == null ? true : full);
+}
 export function fmtTime(ms) {
   const d = new Date(ms);
   let h = d.getHours();

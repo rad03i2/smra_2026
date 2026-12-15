@@ -1,10 +1,15 @@
-// الشاشات: كل شاشة دالة ترجع { tab, title, back?, html }. لا مستمعات هنا (كل التفاعل عبر data-act / data-form / data-href).
-// المرحلة 0: الهيكل والتصميم بأرقام صفرية. الأرقام الحقيقية تأتي من calc.js في المرحلة 1.
-import { icon, stepper, quickNums } from './ui.js';
-import { esc, fmtNum, amountWords } from './util.js';
+// الشاشات: كل شاشة دالة ترجع { tab, title, back?, tools?, bare?, html }. لا مستمعات هنا (كل التفاعل عبر data-act / data-form / data-href).
+// الأرقام كلها مشتقة من الحركات عبر M.ix() (calc.js) — لا شيء مخزّن.
+import { icon, stepper } from './ui.js';
+import { esc, fmtNum, fmtMoney, amountWords, fmtDate, fmtDay, fmtTime, relDays, dayKey, now, countWord, DAY_FORMS } from './util.js';
 import * as store from './store.js';
+import * as M from './model.js';
+import { groupByDay } from './calc.js';
+import { kindOf, GROUPS, bottles, empties, saleTotal } from './kinds.js';
+import { avatar } from './sheets.js';
 
 const SOON = 'data-act="soon"';
+const DAY = 86400000;
 
 /* ---------------- أجزاء مشتركة ---------------- */
 function emptyState(ic, title, text, btn) {
@@ -14,87 +19,343 @@ function emptyState(ic, title, text, btn) {
 function sectionHead(title, link) {
   return `<div class="section-h"><h3>${esc(title)}</h3>${link || ''}</div>`;
 }
-function stat(ic, label, val, sub, extra) {
-  return `<div class="stat" ${SOON}><div class="lbl">${icon(ic)}${esc(label)}</div>` +
+function stat(ic, label, val, sub, attrs, extra) {
+  return `<div class="stat" ${attrs || ''}><div class="lbl">${icon(ic)}${esc(label)}</div>` +
     `<div class="val">${val}</div><div class="sub">${sub}</div>${extra || ''}</div>`;
 }
 function qaBtn(ic, label, color, act) {
-  return `<button class="qa-btn" data-act="${act || 'soon'}"><span class="qi ${color}">${icon(ic)}</span>${esc(label)}</button>`;
+  return `<button class="qa-btn" data-act="${act}"><span class="qi ${color}">${icon(ic)}</span>${esc(label)}</button>`;
+}
+const money = (n) => `${fmtNum(n)}<small>د.ع</small>`;
+function dayLabel(ms) {
+  const r = relDays(ms);
+  return r === 'اليوم' || r === 'أمس' ? r : fmtDate(ms);
+}
+const custCount = (n) => countWord(n, ['زبون واحد', 'زبونان', 'زبائن', 'زبونًا']);
+
+/* ---------------- صف الحركة ---------------- */
+function mvDetail(m) {
+  const n = m.full || 0, e = m.empty || 0, t = saleTotal(m), paid = m.paid || 0;
+  const p = [];
+  switch (m.kind) {
+    case 'sale':
+      p.push(bottles(n));
+      if (e < n) p.push(`${n - e} أمانة`);
+      if (e > n) p.push(`رجّع ${empties(e - n)}`);
+      if (paid < t) p.push(paid ? `دفع ${fmtNum(paid)}` : 'دين');
+      break;
+    case 'sale_noempty':
+      p.push(bottles(n) + (m.opening ? ' أمانة' : ' بلا قشر'));
+      if (!m.opening && paid < t) p.push(paid ? `دفع ${fmtNum(paid)}` : 'دين');
+      break;
+    case 'empty_return': case 'empty_lend': case 'fac_send': p.push(empties(e)); break;
+    case 'fac_recv': case 'fac_swap': p.push(bottles(n)); if (paid) p.push('دفع ' + fmtNum(paid)); break;
+    case 'purchase': case 'damage': p.push(bottles(n + e) + (e ? ' فارغة' : ' ممتلئة')); break;
+    case 'adjust': if (n) p.push(`الممتلئ ${n > 0 ? '+' : ''}${n}`); if (e) p.push(`القشر ${e > 0 ? '+' : ''}${e}`); break;
+    default: break;
+  }
+  if (m.category) p.push(m.category);
+  if (m.note && !m.opening) p.push(m.note);
+  if (m.opening) p.push('رصيد سابق');
+  if (m.source === 'command') p.push('⚡');
+  return p.join(' · ');
+}
+function mvMain(m) {
+  const a = m.amount || 0;
+  switch (m.kind) {
+    case 'sale': case 'sale_noempty': return m.opening ? ['', ''] : [fmtNum(saleTotal(m)), ''];
+    case 'payment': return ['+' + fmtNum(a), 't-green'];
+    case 'debt': return [fmtNum(a), 't-red'];
+    case 'credit': return [fmtNum(a), 't-blue'];
+    case 'refund': case 'expense': case 'fac_pay': case 'cash_out': return ['−' + fmtNum(a), 't-red'];
+    case 'cash_in': return ['+' + fmtNum(a), 't-green'];
+    case 'fac_recv': case 'fac_swap': case 'fac_debt': return a ? [fmtNum(a), ''] : ['', ''];
+    default: return ['', ''];
+  }
+}
+// o = { who: false (إخفاء الاسم), bal: true (رصيد الزبون بعد الحركة) }
+function mvRow(m, o) {
+  o = o || {};
+  const k = kindOf(m.kind);
+  const who = o.who === false ? '' : M.whoOf(m);
+  const main = mvMain(m);
+  let sub = '';
+  if (o.bal) {
+    const af = M.ix().after[m.id];
+    if (af && af.B != null) sub = af.B > 0 ? `<span class="t-red">الرصيد ${fmtNum(af.B)}</span>` : (af.B < 0 ? `<span class="t-blue">له ${fmtNum(-af.B)}</span>` : 'الرصيد 0');
+  } else sub = esc(fmtTime(m.at));
+  const det = mvDetail(m);
+  return `<div class="mv tap${m.deleted ? ' del' : ''}" data-act="mv" data-id="${m.id}"><span class="ri ${k.c}">${icon(k.icon)}</span>` +
+    `<span class="mt"><b>${esc(k.label)}${who ? ' · ' + esc(who) : ''}</b><span>${esc(o.bal ? fmtTime(m.at) + (det ? ' · ' + det : '') : det)}</span></span>` +
+    `<span class="me"><b class="${main[1]}">${main[0]}</b><span>${sub}</span></span></div>`;
+}
+function timeline(moves, o) {
+  return groupByDay(moves).map((g) => {
+    return `<div class="day-h">${esc(dayLabel(g.at))}<span>${esc(fmtDate(g.at, true))}</span></div>` +
+      `<div class="list">${g.items.map((m) => mvRow(m, o)).join('')}</div>`;
+  }).join('');
 }
 
 /* ---------------- الرئيسية ---------------- */
+function dismissed() {
+  try { return JSON.parse(localStorage.getItem('gas.dismiss') || '{}'); } catch (e) { return {}; }
+}
+function homeAlerts(x, s) {
+  const out = [];
+  const dm = dismissed();
+  const today = dayKey(now());
+  const add = (id, cls, ic, text, attrs) => {
+    if (dm[id] === today) return;
+    out.push(`<div class="alert ${cls} tap" ${attrs}>${icon(ic)}<span>${text}</span>` +
+      `<button class="ax" data-act="dismiss" data-id="${id}" aria-label="إخفاء">${icon('x')}</button></div>`);
+  };
+  const hasData = x.moves.length > 0;
+  if (x.issues.some((i) => i.code === 'negF' || i.code === 'negE' || i.code === 'owned')) add('issues', 'red', 'alert', 'في الأرقام شيء غير منطقي — اضغط للفحص', 'data-act="check"');
+  if (hasData && x.F <= s.lowFullAlert) add('lowF', 'red', 'tank', x.F <= 0 ? 'نفد الممتلئ!' : `الممتلئ قليل: بقي ${fmtNum(x.F)} فقط`, 'data-act="fac-recv"');
+  if (s.emptyPileAlert && x.E >= s.emptyPileAlert) add('pileE', 'amber', 'tank-o', `تجمّع ${fmtNum(x.E)} قشرة — وقت الإرسال للمعمل؟`, 'data-act="fac-send"');
+  if (x.late) add('late', 'amber', 'clock', `${custCount(x.late)} دينهم متأخر أكثر من ${s.debtAgeAlertDays} يومًا`, 'data-act="go-cust" data-f="late"');
+  const due = x.list.filter((c) => c.need && c.need.dueIn <= 0 && c.need.since < c.need.every * 3).length;
+  if (due) add('need', 'blue', 'bell', `${custCount(due)} قد يحتاجون غازًا اليوم حسب عادتهم`, 'data-act="go-cust" data-f="need"');
+  const lastBk = Math.max(s.lastExternalBackupAt || 0, 0);
+  if (x.moves.length >= 10 && now() - lastBk > 7 * DAY) add('backup', 'blue', 'backup', lastBk ? `آخر نسخة خارج الهاتف ${relDays(lastBk)} — خذ نسخة الآن` : 'لم تأخذ نسخة احتياطية خارج الهاتف بعد', 'data-href="#/backup"');
+  return out.length ? `<div class="section" style="margin-top:0;margin-bottom:14px">${out.join('')}</div>` : '';
+}
 function home() {
   const s = store.getSettings();
-  const lowPct = Math.min(100, Math.round((0 / Math.max(1, s.lowFullAlert * 4)) * 100));
+  const x = M.ix();
+  const t = x.today;
+  const lowPct = Math.min(100, Math.round((Math.max(0, x.F) / Math.max(1, s.lowFullAlert * 4)) * 100));
+  const last = x.moves.slice(-6).reverse();
   const html =
     `<button class="rec-bar" data-act="rec"><span class="bolt">${icon('bolt')}</span>` +
     '<span class="txt"><b>سجّل…</b><span>مثال: أحمد أخذ 3 قناني ودفع 20</span></span>' +
     `<span class="mic">${icon('mic')}</span></button>` +
-
+    homeAlerts(x, s) +
     '<div class="hero"><div class="hero-grid">' +
-    stat('cash', 'نقد اليوم', '0<small>د.ع</small>', 'في اليد: 0') +
-    stat('debt', 'ديون الزبائن', '0<small>د.ع</small>', 'على 0 زبون') +
-    stat('tank', 'ممتلئ', '0', `حد التنبيه ${s.lowFullAlert}`, `<div class="meter"><i style="width:${lowPct}%"></i></div>`) +
-    stat('tank-o', 'قشر', '0', 'عند المعامل: 0') +
+    stat('cash', 'نقد اليوم', money(t.cashIn - t.cashOut), `في اليد: ${fmtNum(x.cash)}`, 'data-act="today"') +
+    stat('debt', 'ديون الزبائن', money(x.debtTotal), `على ${custCount(x.debtors)}`, 'data-act="go-cust" data-f="debt"') +
+    stat('tank', 'ممتلئ', fmtNum(x.F), `حد التنبيه ${s.lowFullAlert}`, 'data-href="#/stock"', `<div class="meter"><i style="width:${lowPct}%"></i></div>`) +
+    stat('tank-o', 'قشر', fmtNum(x.E), `عند المعامل: ${fmtNum(x.AF)}`, 'data-href="#/stock"') +
     '</div></div>' +
 
     `<div class="section">${sectionHead('إجراءات سريعة')}<div class="qa">` +
-    qaBtn('sale', 'بيع', 'c-green') + qaBtn('cash', 'تسديد', 'c-blue') + qaBtn('debt', 'دين', 'c-red') +
-    qaBtn('recycle', 'قشر رجع', 'c-gray') + qaBtn('truck-send', 'إرسال للمعمل', 'c-amber') +
-    qaBtn('truck-recv', 'استلام من المعمل', 'c-green') + qaBtn('expense', 'مصروف', 'c-red') + qaBtn('route', 'جولة اليوم', 'c-blue') +
+    qaBtn('sale', 'بيع', 'c-green', 'sale') + qaBtn('cash', 'تسديد', 'c-blue', 'payment') + qaBtn('debt', 'دين', 'c-red', 'debt') +
+    qaBtn('recycle', 'قشر رجع', 'c-gray', 'empty') + qaBtn('truck-send', 'إرسال للمعمل', 'c-amber', 'fac-send') +
+    qaBtn('truck-recv', 'استلام من المعمل', 'c-green', 'fac-recv') + qaBtn('expense', 'مصروف', 'c-red', 'expense') + qaBtn('route', 'جولة اليوم', 'c-blue', 'soon') +
     '</div></div>' +
 
-    `<div class="section">${sectionHead('اليوم')}<div class="card today tap" ${SOON}>` +
-    '<div class="cell"><b>0</b><span>بيع (قنينة)</span></div><div class="cell"><b>0</b><span>ربح</span></div>' +
-    '<div class="cell"><b class="t-red">0</b><span>دين جديد</span></div><div class="cell"><b>0</b><span>مصروف</span></div></div></div>' +
+    `<div class="section">${sectionHead('اليوم')}<div class="card today tap" data-act="today">` +
+    `<div class="cell"><b>${fmtNum(t.sold)}</b><span>بيع (قنينة)</span></div><div class="cell"><b>${fmtNum(t.profit)}</b><span>ربح</span></div>` +
+    `<div class="cell"><b class="${t.newDebt ? 't-red' : ''}">${fmtNum(t.newDebt)}</b><span>دين جديد</span></div><div class="cell"><b>${fmtNum(t.expenses)}</b><span>مصروف</span></div></div></div>` +
 
-    `<div class="section">${sectionHead('آخر الحركات')}<div class="card">` +
-    emptyState('history', 'لا حركات بعد', 'سجّل أول بيع من زر «سجّل» أو من الأزرار السريعة.',
-      `<button class="btn primary" data-act="rec">${icon('bolt')}سجّل أول حركة</button>`) +
-    '</div></div>';
-  return { tab: 'home', title: store.getSettings().shopName || 'وكيل الغاز', html };
+    `<div class="section">${sectionHead('آخر الحركات', last.length ? '<button class="link" data-href="#/log">الكل</button>' : '')}` +
+    (last.length ? `<div class="list">${last.map((m) => mvRow(m)).join('')}</div>`
+      : '<div class="card">' + emptyState('history', 'لا حركات بعد', 'سجّل أول بيع من زر «سجّل» أو من الأزرار السريعة.',
+        `<button class="btn primary" data-act="rec">${icon('bolt')}سجّل أول حركة</button>`) + '</div>') +
+    '</div>';
+  return { tab: 'home', title: s.shopName || 'وكيل الغاز', html };
 }
 
 /* ---------------- الزبائن ---------------- */
-const CUST_FILTERS = [
+export const CUST_FILTERS = [
   ['all', 'الكل'], ['debt', 'عليهم دين'], ['credit', 'له علينا'], ['held', 'عندهم أمانة'],
-  ['late', 'متأخرون'], ['pinned', 'مهمّون'], ['nophone', 'بلا هاتف'],
+  ['late', 'متأخرون'], ['need', 'يحتاجون اليوم'], ['pinned', 'مهمّون'], ['nophone', 'بلا هاتف'],
 ];
+export const CUST_SORTS = [['debt', 'الأكثر دينًا'], ['oldest', 'الأقدم دينًا'], ['recent', 'آخر تعامل'], ['alpha', 'أبجدي']];
+const FILTER_FN = {
+  all: () => true,
+  debt: (c, s) => s.B > 0,
+  credit: (c, s) => s.B < 0,
+  held: (c, s) => s.H > 0,
+  late: (c, s) => s.status === 'late',
+  need: (c, s) => !!(s.need && s.need.dueIn <= 0 && s.need.since < s.need.every * 3),
+  pinned: (c) => !!c.pinned,
+  nophone: (c) => !c.phone,
+};
+const SORT_FN = {
+  debt: (a, b, sa, sb) => sb.B - sa.B,
+  oldest: (a, b, sa, sb) => sb.debtDays - sa.debtDays || sb.B - sa.B,
+  recent: (a, b, sa, sb) => sb.lastAt - sa.lastAt,
+  alpha: (a, b) => a.name.localeCompare(b.name, 'ar'),
+};
+function custRow(c, s) {
+  let end;
+  if (s.B > 0) end = `<b class="t-red">${fmtNum(s.B)}</b><span>${s.debtDays ? 'منذ ' + countWord(s.debtDays, DAY_FORMS) : 'اليوم'}</span>`;
+  else if (s.B < 0) end = `<b class="t-blue">${fmtNum(-s.B)}</b><span>له علينا</span>`;
+  else end = '<b class="t-green">✓</b><span>لا شيء</span>';
+  if (s.H > 0) end += `<span class="hb">${icon('tank')}${s.H}</span>`;
+  const reg = c.regionId ? M.regionName(c.regionId) : '';
+  const sub = [reg, s.lastAt ? 'آخر تعامل ' + relDays(s.lastAt) : 'لا تعاملات بعد'].filter(Boolean).join(' · ');
+  return `<div class="c-row tap" data-href="#/customer/${c.id}">${avatar(c.name, s.status)}` +
+    `<span class="ct"><b>${esc(c.name)}${c.pinned ? icon('star-fill') : ''}</b><span>${esc(sub)}</span></span>` +
+    `<span class="ce">${end}</span></div>`;
+}
+export function customerList(st) {
+  const x = M.ix();
+  const z = { B: 0, H: 0, status: 'clear', lastAt: 0, debtDays: 0, need: null };
+  const f = FILTER_FN[st.filter] || FILTER_FN.all;
+  const sf = SORT_FN[st.sort] || SORT_FN.debt;
+  let list = M.searchCustomers(st.q || '');
+  list = list.filter((c) => (!st.region || c.regionId === st.region) && f(c, x.cust[c.id] || z));
+  list = list.slice().sort((a, b) => {
+    if (!!b.pinned !== !!a.pinned) return b.pinned ? 1 : -1;
+    return sf(a, b, x.cust[a.id] || z, x.cust[b.id] || z) || a.name.localeCompare(b.name, 'ar');
+  });
+  return list;
+}
 function customers(p, ctx) {
-  const st = ctx.state('customers', { filter: 'all', q: '' });
+  const st = ctx.state('customers', { filter: 'all', q: '', sort: 'debt', region: '', limit: 60 });
+  const all = M.customers();
+  if (!all.length) {
+    return {
+      tab: 'customers', title: 'الزبائن',
+      html: '<div class="card">' + emptyState('users', 'لا زبائن بعد', 'أضف أول زبون، أو اكتب اسمه مباشرة في «سجّل» وسيُقترح إنشاؤه.',
+        `<button class="btn primary" data-act="cust-new">${icon('user-plus')}أضف أول زبون</button>`) + '</div>',
+    };
+  }
+  const regs = M.regions();
   const chips = CUST_FILTERS.map(([k, l]) =>
     `<button class="chip${st.filter === k ? ' on' : ''}" data-act="cust-filter" data-v="${k}">${esc(l)}</button>`).join('');
+  const regChips = regs.length ? `<div class="chips">` +
+    `<button class="chip sm${!st.region ? ' on' : ''}" data-act="cust-region" data-v="">${icon('map-pin', 's')}كل المناطق</button>` +
+    regs.map((r) => `<button class="chip sm${st.region === r.id ? ' on' : ''}" data-act="cust-region" data-v="${r.id}">${esc(r.name)}</button>`).join('') + '</div>' : '';
   const html =
-    '<div class="field" style="margin-bottom:10px">' +
-    `<input class="input" type="search" data-bind="customers.q" value="${esc(st.q)}" placeholder="ابحث بالاسم أو الهاتف…" autocomplete="off"></div>` +
-    `<div class="chips">${chips}</div>` +
-    '<div class="card" style="margin-top:6px">' +
-    emptyState('users', 'لا زبائن بعد', 'أضف أول زبون، أو اكتب اسمه مباشرة في «سجّل» وسيُقترح إنشاؤه.',
-      `<button class="btn primary" ${SOON}>${icon('user-plus')}أضف أول زبون</button>`) +
-    '</div>';
+    '<div class="tools">' +
+    `<input class="input" type="search" data-bind="customers.q" data-live="#cust-list" value="${esc(st.q)}" placeholder="ابحث بالاسم أو الهاتف…" autocomplete="off">` +
+    `<button class="btn" data-act="cust-sort" aria-label="الترتيب">${icon('sort')}</button></div>` +
+    regChips + `<div class="chips">${chips}</div>` +
+    `<div id="cust-list">${custListHtml(st)}</div>` +
+    `<button class="fab" data-act="cust-new" aria-label="زبون جديد">${icon('user-plus')}</button>`;
   return { tab: 'customers', title: 'الزبائن', html };
+}
+function custListHtml(st) {
+  const list = customerList(st);
+  const x = M.ix();
+  const sortL = (CUST_SORTS.find((s) => s[0] === st.sort) || CUST_SORTS[0])[1];
+  const debt = list.reduce((a, c) => a + Math.max(0, (x.cust[c.id] || { B: 0 }).B), 0);
+  if (!list.length) return '<div class="card">' + emptyState('search', 'لا نتائج', st.q ? 'جرّب جزءًا من الاسم أو رقم الهاتف.' : 'لا زبائن في هذا الفلتر.') + '</div>';
+  const shown = list.slice(0, st.limit || 60);
+  return `<div class="count-l">${esc(custCount(list.length))}${debt ? ' · ديونهم ' + fmtNum(debt) : ''} · ${esc(sortL)}</div>` +
+    `<div class="list">${shown.map((c) => custRow(c, x.cust[c.id] || { B: 0, H: 0, status: 'clear', lastAt: 0 })).join('')}</div>` +
+    (list.length > shown.length ? `<button class="btn block" style="margin-top:10px" data-act="cust-more">عرض المزيد (${fmtNum(list.length - shown.length)})</button>` : '');
+}
+
+/* ---------------- صفحة الزبون ---------------- */
+// رقم عراقي 07xx → 9647xx لواتساب
+export function waNumber(phone) {
+  let d = String(phone || '').replace(/\D/g, '');
+  if (!d) return '';
+  if (d.indexOf('00') === 0) d = d.slice(2);
+  else if (d.charAt(0) === '0') d = '964' + d.slice(1);
+  else if (d.length === 10 && d.charAt(0) === '7') d = '964' + d;
+  return d;
+}
+const TYPE_L = { home: 'بيت', shop: 'محل', restaurant: 'مطعم', other: '' };
+function customer(p, ctx) {
+  const id = p[0];
+  const c = store.get('customers', id);
+  if (!c || c.deleted) {
+    return {
+      tab: 'customers', title: 'الزبون', back: true,
+      html: '<div class="card">' + emptyState('user', c ? 'هذا الزبون محذوف' : 'الزبون غير موجود', c ? 'يمكنك استرجاعه مع كل حركاته.' : '',
+        c ? `<button class="btn primary" data-act="restore" data-t="customers" data-id="${c.id}">${icon('restore')}استرجاع</button>` : '') + '</div>',
+    };
+  }
+  const st = ctx.state('cust:' + id, { limit: 40 });
+  const s = M.cstat(id);
+  const moves = M.movesOf('customerId', id);
+  const sub = [TYPE_L[c.type] || '', c.regionId ? M.regionName(c.regionId) : '', c.address || ''].filter(Boolean).join(' · ');
+  const wa = waNumber(c.phone);
+  const head = `<div class="c-head">${avatar(c.name, s.status)}<div class="ct"><h2>${esc(c.name)}${c.pinned ? ' ' + icon('star-fill', 's t-amber') : ''}</h2>` +
+    `<span>${esc(sub || (c.phone ? '' : 'بلا هاتف'))}${c.phone ? (sub ? ' · ' : '') + '<span class="ltr">' + esc(c.phone) + '</span>' : ''}</span></div>` +
+    (c.phone ? `<div class="c-acts"><a class="icon-btn" href="tel:${esc(c.phone)}" aria-label="اتصال">${icon('phone')}</a>` +
+      (wa ? `<a class="icon-btn wa" href="https://wa.me/${wa}" aria-label="واتساب">${icon('whatsapp')}</a>` : '') + '</div>' : '') + '</div>';
+  let bl, bv, bw = '', bs = [];
+  if (s.B > 0) { bl = 'عليه'; bv = s.B; bw = amountWords(s.B); bs.push(s.debtDays ? 'أقدم دين غير مسدد منذ ' + countWord(s.debtDays, DAY_FORMS) : 'دين من اليوم'); }
+  else if (s.B < 0) { bl = 'له علينا'; bv = -s.B; bw = amountWords(-s.B); bs.push('يُخصم تلقائيًا من مشترياته القادمة'); }
+  else { bl = 'الحساب'; bv = 0; bw = 'لا شيء عليه'; }
+  if (s.lastPayAt) bs.push(`آخر تسديد ${fmtNum(s.lastPayAmount)} ${relDays(s.lastPayAt)}`);
+  if (c.creditLimit && s.B > c.creditLimit) bs.push(`تجاوز حد الدين (${fmtNum(c.creditLimit)})`);
+  const bal = `<div class="bal ${s.status === 'clear' ? '' : s.status}"><div class="bl">${bl}</div>` +
+    `<div class="bv">${fmtNum(bv)} <small>د.ع</small></div><div class="bw">${esc(bw)}</div>` +
+    (bs.length ? `<div class="bs">${esc(bs.join(' · '))}</div>` : '') + '</div>';
+  const held = s.H > 0
+    ? `<div class="held">${icon('tank')}<span>عنده ${esc(bottles(s.H))} أمانة</span><button class="btn" data-act="empty" data-cid="${id}">رجّع قشر</button></div>`
+    : (s.H < 0 ? `<div class="held">${icon('alert')}<span>رجّع ${esc(empties(-s.H))} أكثر مما عنده — راجع الحركات</span></div>` : '');
+  const act = (ic, l, a, cls) => `<button class="qa-btn" data-act="${a}" data-cid="${id}"><span class="qi ${cls}">${icon(ic)}</span>${l}</button>`;
+  const acts = '<div class="acts4">' + act('sale', 'بيع', 'sale', 'c-green') + act('cash', 'تسديد', 'payment', 'c-blue') +
+    act('debt', 'دين', 'debt', 'c-red') + act('recycle', 'قشر رجع', 'empty', 'c-gray') + '</div>' +
+    `<div class="acts2"><button class="btn" data-act="credit" data-cid="${id}">${icon('credit', 's')}له علينا</button>` +
+    `<button class="btn" data-act="refund" data-cid="${id}">${icon('undo', 's')}إرجاع مال</button>` +
+    `<button class="btn" data-act="empty-lend" data-cid="${id}">${icon('tank-o', 's')}إعارة قشر</button></div>`;
+  const need = s.need ? (s.need.dueIn <= 0 ? `<b class="t-amber">اليوم</b>` : `<b>بعد ${fmtNum(s.need.dueIn)}</b>`) : '<b>—</b>';
+  const stats = `<div class="section"><div class="stats"><div><b>${fmtNum(s.qty || 0)}</b><span>قنينة كل الوقت</span></div>` +
+    `<div><b>${fmtNum(s.qtyMonth || 0)}</b><span>هذا الشهر</span></div>` +
+    `<div>${need}<span>${s.need ? `يأخذ كل ${countWord(s.need.every, DAY_FORMS)}` : 'الحاجة القادمة'}</span></div></div></div>`;
+  const note = c.note ? `<div class="note info" style="margin-top:12px">${icon('notes')}<span>${esc(c.note)}</span></div>` : '';
+  const shown = moves.slice(-st.limit);
+  const tl = moves.length
+    ? `<div class="section">${sectionHead('كشف الحساب', `<span class="faint" style="font-size:.8rem">${fmtNum(moves.length)} حركة</span>`)}` +
+      timeline(shown, { who: false, bal: true }) +
+      (moves.length > shown.length ? `<button class="btn block" style="margin-top:10px" data-act="cust-tl-more" data-id="${id}">حركات أقدم (${fmtNum(moves.length - shown.length)})</button>` : '') + '</div>'
+    : `<div class="section"><div class="card">${emptyState('history', 'لا حركات بعد', 'سجّل أول بيع لهذا الزبون.')}</div></div>`;
+  return {
+    tab: 'customers', title: c.name, back: true,
+    tools: `<button class="tb-btn" data-act="cust-menu" data-id="${id}" aria-label="خيارات">${icon('dots-v')}</button>`,
+    html: head + bal + held + acts + stats + note + tl,
+  };
 }
 
 /* ---------------- المخزون ---------------- */
-function stockCard(ic, color, label, sub) {
-  return `<div class="sc"><div class="sh"><span class="dot ${color}">${icon(ic)}</span>${esc(label)}</div>` +
-    `<div class="sv">0</div><div class="ss">${esc(sub)}</div></div>`;
+function stockCard(ic, color, label, val, sub, attrs) {
+  return `<div class="sc tap" ${attrs || ''}><div class="sh"><span class="dot ${color}">${icon(ic)}</span>${esc(label)}</div>` +
+    `<div class="sv">${fmtNum(val)}</div><div class="ss">${esc(sub)}</div></div>`;
 }
 function stock() {
+  const x = M.ix();
+  const tot = Math.max(1, Math.max(0, x.F) + Math.max(0, x.E) + Math.max(0, x.AF) + Math.max(0, x.H));
+  const w = (v) => (Math.max(0, v) / tot * 100).toFixed(1) + '%';
+  const facs = M.factories();
+  const held = x.list.filter((c) => c.H > 0 && M.cust(c.id) && !M.cust(c.id).walkIn).sort((a, b) => b.H - a.H);
+  const issues = x.issues.filter((i) => i.code !== 'orphans');
   const html =
+    (issues.length ? `<div class="alert red tap" data-act="check" style="margin-bottom:12px">${icon('alert')}<span>${esc(issues[0].text)}</span></div>` : '') +
     '<div class="stock-grid">' +
-    stockCard('tank', 'c-green', 'ممتلئ', 'جاهزة للبيع') +
-    stockCard('tank-o', 'c-gray', 'قشر', 'فارغة في يدي') +
-    stockCard('factory', 'c-amber', 'عند المعامل', 'أُرسلت ولم ترجع') +
-    stockCard('users', 'c-blue', 'أمانة عند الزبائن', 'قناني لنا عند الناس') +
+    stockCard('tank', 'c-green', 'ممتلئ', x.F, 'جاهزة للبيع', 'data-act="stock-adjust"') +
+    stockCard('tank-o', 'c-gray', 'قشر', x.E, 'فارغة في يدي', 'data-act="fac-send"') +
+    stockCard('factory', 'c-amber', 'عند المعامل', x.AF, 'أُرسلت ولم ترجع', 'data-act="fac-recv"') +
+    stockCard('users', 'c-blue', 'أمانة عند الزبائن', x.H, `عند ${custCount(x.heldCount)}`, 'data-act="go-cust" data-f="held"') +
     '</div>' +
     '<div class="card" style="margin-top:12px"><div style="display:flex;align-items:center;justify-content:space-between">' +
-    '<b>المجموع الكلي الذي أملكه</b><b class="num" style="font-size:1.3rem">0 قنينة</b></div>' +
-    '<div class="bar4"><i style="width:0"></i></div>' +
+    `<b>كل القناني التي أملكها</b><b class="num" style="font-size:1.3rem">${fmtNum(x.owned)}</b></div>` +
+    `<div class="bar4"><i style="width:${w(x.F)};background:var(--green)"></i><i style="width:${w(x.E)};background:var(--gray)"></i>` +
+    `<i style="width:${w(x.AF)};background:var(--amber)"></i><i style="width:${w(x.H)};background:var(--blue)"></i></div>` +
     '<p class="faint" style="font-size:.82rem;margin-top:8px">هذا الرقم ثابت إلا عند الشراء أو التلف أو الجرد.</p></div>' +
-    `<div class="section"><div class="btn-row"><button class="btn" ${SOON}>${icon('list')}جرد فعلي</button>` +
-    `<button class="btn" ${SOON}>${icon('plus')}شراء قناني</button></div></div>`;
-  return { tab: 'stock', title: 'المخزون', html };
+    `<div class="section"><div class="btn-row"><button class="btn" data-act="stock-adjust">${icon('list')}جرد فعلي</button>` +
+    `<button class="btn" data-act="stock-purchase">${icon('plus')}شراء قناني</button></div>` +
+    `<div class="btn-row" style="margin-top:10px"><button class="btn" data-act="stock-damage">${icon('alert')}تلف/فقد</button>` +
+    `<button class="btn" data-act="check">${icon('shield')}فحص الأرقام</button></div></div>` +
+    `<div class="section">${sectionHead('المعامل', `<button class="link" data-act="fac-send">${icon('plus', 's')}إرسال</button>`)}` +
+    (facs.length ? '<div class="list">' + facs.map((f) => {
+      const fs = M.fstat(f.id);
+      const bal = fs.FB > 0 ? `<span class="t-red">علينا له ${fmtNum(fs.FB)}</span>` : (fs.FB < 0 ? `<span class="t-blue">لنا عنده ${fmtNum(-fs.FB)}</span>` : 'الحساب صافٍ');
+      return `<div class="row tap" data-act="fac-recv" data-fid="${f.id}"><span class="ri c-amber">${icon('factory')}</span>` +
+        `<span class="rt"><b>${esc(f.name)}</b><span>${bal}</span></span>` +
+        `<span class="re"><b class="num">${fmtNum(fs.AF)}</b>&nbsp;<span class="faint" style="font-size:.75rem">قشرة عنده</span></span></div>`;
+    }).join('') + '</div>'
+      : `<div class="card">${emptyState('factory', 'لا معامل بعد', 'أضف المعمل عند أول إرسال قشر.', `<button class="btn primary" data-act="fac-send">${icon('truck-send')}إرسال قشر</button>`)}</div>`) + '</div>' +
+    (held.length ? `<div class="section">${sectionHead('الأمانات عند الزبائن')}<div class="list">` +
+      held.slice(0, 15).map((c) => {
+        const cc = M.cust(c.id);
+        return `<div class="c-row tap" data-href="#/customer/${c.id}">${avatar(cc.name, c.status)}<span class="ct"><b>${esc(cc.name)}</b>` +
+          `<span>${c.lastAt ? 'آخر تعامل ' + esc(relDays(c.lastAt)) : ''}</span></span><span class="ce"><span class="hb">${icon('tank')}${c.H}</span></span></div>`;
+      }).join('') + '</div>' +
+      (held.length > 15 ? `<button class="btn block" style="margin-top:10px" data-act="go-cust" data-f="held">الكل (${held.length})</button>` : '') + '</div>' : '');
+  return {
+    tab: 'stock', title: 'المخزون',
+    tools: `<button class="tb-btn" data-act="alerts-set" aria-label="حدود التنبيه">${icon('bell')}</button>`,
+    html,
+  };
 }
 
 /* ---------------- المزيد ---------------- */
@@ -105,19 +366,24 @@ function moreItem(ic, color, title, sub, attrs) {
 function more(p, ctx) {
   const html =
     '<div class="list">' +
-    moreItem('factory', 'c-amber', 'المعامل', 'الإرسال والاستلام والحساب', SOON) +
-    moreItem('map-pin', 'c-blue', 'المناطق والجولة', '', SOON) +
-    moreItem('tag', 'c-green', 'الأسعار', 'سعر القنينة بالفترات وأسعار التعبئة', SOON) +
-    moreItem('chart', 'c-green', 'التقارير والأرباح', '', SOON) +
-    moreItem('expense', 'c-red', 'المصروفات', '', SOON) +
-    moreItem('notes', 'c-blue', 'الملاحظات والتذكيرات', '', SOON) +
-    moreItem('history', 'c-gray', 'سجل النشاط', 'كل حركة مع التراجع والاسترجاع', SOON) +
+    moreItem('tag', 'c-green', 'الأسعار', 'سعر القنينة بالفترات وسعر التعبئة', 'data-href="#/prices"') +
+    moreItem('map-pin', 'c-blue', 'المناطق', 'ترتيب المناطق وزبائن كل منطقة', 'data-href="#/regions"') +
+    moreItem('history', 'c-gray', 'سجل النشاط', 'كل حركة مع التراجع وسلة المحذوفات', 'data-href="#/log"') +
+    moreItem('stock', 'c-amber', 'المخزون والجرد', 'شراء، تلف، جرد، فحص الأرقام', 'data-href="#/stock"') +
     '</div><div class="list" style="margin-top:12px">' +
-    moreItem('settings', 'c-gray', 'الإعدادات', 'المظهر، حجم الخط، الاهتزاز', 'data-href="#/settings"') +
-    moreItem('backup', 'c-green', 'النسخ الاحتياطي', 'تصدير واستعادة', SOON) +
-    moreItem('components', 'c-blue', 'تجربة المكوّنات', 'للتأكد من الشيت والتوست والمبلغ بالحروف', 'data-href="#/dev"') +
+    moreItem('factory', 'c-amber', 'المعامل', 'صفحة المعمل وكشف حسابه — قريبًا', SOON) +
+    moreItem('chart', 'c-green', 'التقارير والأرباح', 'قريبًا', SOON) +
+    moreItem('expense', 'c-red', 'المصروفات', 'قريبًا', SOON) +
+    moreItem('notes', 'c-blue', 'الملاحظات والتذكيرات', 'قريبًا', SOON) +
+    '</div><div class="list" style="margin-top:12px">' +
+    moreItem('backup', 'c-green', 'النسخ الاحتياطي', backupSub(), 'data-href="#/backup"') +
+    moreItem('settings', 'c-gray', 'الإعدادات', 'المظهر، الخط، الأصوات، «سجّل»', 'data-href="#/settings"') +
     '</div>' + versionLine(ctx);
   return { tab: 'more', title: 'المزيد', html };
+}
+function backupSub() {
+  const s = store.getSettings();
+  return s.lastExternalBackupAt ? 'آخر نسخة خارجية ' + relDays(s.lastExternalBackupAt) : 'تصدير واستعادة — لم تُؤخذ نسخة خارجية بعد';
 }
 function versionLine(ctx) {
   const i = ctx.appInfo;
@@ -126,53 +392,248 @@ function versionLine(ctx) {
 }
 
 /* ---------------- الإعدادات ---------------- */
-function seg(name, cur, opts) {
+function seg(name, cur, opts, type) {
   return `<div class="seg">${opts.map(([v, l, ic]) =>
-    `<button class="${String(cur) === String(v) ? 'on' : ''}" data-act="set" data-k="${name}" data-v="${v}">${ic ? icon(ic) : ''}${esc(l)}</button>`).join('')}</div>`;
+    `<button class="${String(cur) === String(v) ? 'on' : ''}" data-act="set" data-k="${name}" data-v="${v}"${type ? ` data-type="${type}"` : ''}>${ic ? icon(ic) : ''}${esc(l)}</button>`).join('')}</div>`;
 }
-// حالة حماية التخزين: داخل تطبيق أندرويد البيانات في ذاكرة التطبيق الخاصة (لا تُمسح إلا بحذف التطبيق أو «مسح البيانات»)
 function storageItem(per, native) {
   let ic = 'shield', c = 'c-green', t = 'التخزين محمي من المسح التلقائي';
   if (!per && native) { ic = 'database'; c = 'c-blue'; t = 'البيانات محفوظة داخل التطبيق'; }
   else if (per === false) { ic = 'alert'; c = 'c-amber'; t = 'المتصفح قد يمسح البيانات عند امتلاء الذاكرة'; }
   else if (per == null) { ic = 'clock'; c = 'c-gray'; t = 'جارٍ فحص حماية التخزين…'; }
   return `<div class="set-item"><span class="si ${c}">${icon(ic)}</span><span class="st"><b>${t}</b>` +
-    '<span>كل حركة تُكتب فورًا مع مرآة احتياطية. النسخ الخارجية (خارج الهاتف) تأتي في المرحلة 1.</span></span></div>';
+    '<span>كل حركة تُكتب فورًا مع مرآة احتياطية، ونسخة يومية داخلية تلقائية.</span></span></div>';
 }
 function settings(p, ctx) {
   const s = store.getSettings();
   const per = store.status.persisted;
   const html =
-    '<div class="list">' +
-    `<div class="set-block"><div class="bl">${icon('sun-moon')}المظهر</div>` +
+    `<div class="list"><div class="set-block"><div class="bl">${icon('user')}معلوماتك (تظهر في الإيصالات لاحقًا)</div>` +
+    `<div class="field"><input class="input" data-setting="shopName" value="${esc(s.shopName || '')}" placeholder="اسمك أو اسم المحل" autocomplete="off"></div>` +
+    `<div class="field" style="margin:0"><input class="input ltr-in" type="tel" inputmode="tel" data-setting="shopPhone" value="${esc(s.shopPhone || '')}" placeholder="رقم الهاتف" autocomplete="off"></div></div></div>` +
+
+    `<div class="section">${sectionHead('المظهر')}<div class="list">` +
+    `<div class="set-block"><div class="bl">${icon('sun-moon')}الثيم</div>` +
     seg('theme', s.theme, [['auto', 'تلقائي', 'device'], ['light', 'فاتح', 'sun'], ['dark', 'داكن', 'moon']]) + '</div>' +
     `<div class="set-block"><div class="bl">${icon('text-size')}حجم الخط</div>` +
-    seg('fs', s.fs, [[1, 'عادي'], [2, 'كبير'], [3, 'كبير جدًا']]) + '</div>' +
-    `<div class="set-block"><div class="bl">${icon('vibrate')}الاهتزاز عند اللمس والتسجيل</div>` +
-    seg('haptics', s.haptics ? 1 : 0, [[1, 'مفعّل'], [0, 'معطّل']]) + '</div>' +
-    '</div>' +
+    seg('fs', s.fs, [[1, 'عادي'], [2, 'كبير'], [3, 'كبير جدًا']], 'num') + '</div></div></div>' +
+
+    `<div class="section">${sectionHead('الأصوات والاهتزاز')}<div class="list">` +
+    `<div class="set-block"><div class="bl">${icon('volume')}الأصوات</div>` +
+    seg('sounds', s.sounds ? 1 : 0, [[1, 'مفعّلة'], [0, 'صامتة']], 'bool') + '</div>' +
+    (s.sounds ? `<div class="set-block"><div class="bl">${icon('volume')}مستوى الصوت</div>` +
+      seg('volume', s.volume, [[0.4, 'منخفض'], [0.7, 'متوسط'], [1, 'عالٍ']], 'num') +
+      `<div class="chips wrap" style="margin-top:10px">${[['sale', 'بيع'], ['cash', 'تسديد'], ['debt', 'دين'], ['empty', 'قشر'], ['factory', 'معمل'], ['undo', 'تراجع'], ['error', 'خطأ']]
+        .map(([n, l]) => `<button class="chip sm" data-act="snd-test" data-n="${n}">${icon('volume', 's')}${l}</button>`).join('')}</div></div>` : '') +
+    `<div class="set-block"><div class="bl">${icon('vibrate')}الاهتزاز</div>` +
+    seg('haptics', s.haptics ? 1 : 0, [[1, 'مفعّل'], [0, 'معطّل']], 'bool') + '</div></div></div>' +
+
+    `<div class="section">${sectionHead('«سجّل»')}<div class="list">` +
+    `<div class="set-block"><div class="bl">${icon('bolt')}«دفع 25» تعني</div>` +
+    seg('smallNumbersAreThousands', s.smallNumbersAreThousands ? 1 : 0, [[1, '25,000 (آلاف)'], [0, '25 دينار']], 'bool') + '</div>' +
+    `<div class="set-block"><div class="bl">${icon('cash')}البيع بلا ذكر الدفع يُسجَّل</div>` +
+    seg('defaultPayMode', s.defaultPayMode, [['full', 'مدفوع نقدًا'], ['debt', 'دين']]) + '</div></div></div>' +
+
+    `<div class="section">${sectionHead('الحسابات')}<div class="list">` +
+    moreItem('tag', 'c-green', 'الأسعار', '', 'data-href="#/prices"') +
+    moreItem('bell', 'c-amber', 'حدود التنبيه', `الممتلئ ${s.lowFullAlert} · القشر ${s.emptyPileAlert} · الدين ${s.debtAgeAlertDays} يومًا`, 'data-act="alerts-set"') +
+    moreItem('wallet', 'c-blue', 'النقد الافتتاحي', fmtMoney(s.cashOpening || 0), 'data-act="cash-opening"') +
+    '</div></div>' +
+
     `<div class="section">${sectionHead('حفظ البيانات')}<div class="list">` +
     storageItem(per, ctx.isNative) +
+    moreItem('backup', 'c-green', 'النسخ الاحتياطي', backupSub(), 'data-href="#/backup"') +
     `<div class="set-item"><span class="si c-blue">${icon('database')}</span><span class="st"><b>قاعدة البيانات</b>` +
     `<span>${store.status.memOnly ? 'تعمل في الذاكرة فقط — ' + esc(store.status.error) : 'IndexedDB · نسخة البنية ' + store.SCHEMA_VER}</span></span></div>` +
     '</div></div>' + versionLine(ctx);
   return { tab: 'more', title: 'الإعدادات', back: true, html };
 }
 
-/* ---------------- تجربة المكوّنات (للمطوّر) ---------------- */
+/* ---------------- المناطق ---------------- */
+function regions() {
+  const regs = M.regions();
+  const x = M.ix();
+  const cs = M.customers();
+  const html = regs.length
+    ? '<div class="list">' + regs.map((r, i) => {
+      const mine = cs.filter((c) => c.regionId === r.id);
+      const debt = mine.reduce((a, c) => a + Math.max(0, (x.cust[c.id] || { B: 0 }).B), 0);
+      return `<div class="row"><span class="ri c-blue tap" data-act="go-region" data-id="${r.id}">${icon('map-pin')}</span>` +
+        `<span class="rt tap" data-act="go-region" data-id="${r.id}"><b>${esc(r.name)}</b><span>${esc(custCount(mine.length))}${debt ? ' · ديون ' + fmtNum(debt) : ''}</span></span>` +
+        `<button class="tb-btn" style="width:40px;height:40px;color:var(--ink3)" data-act="region-edit" data-id="${r.id}" aria-label="تعديل">${icon('edit', 's')}</button>` +
+        `<span class="ord"><button class="up" data-act="region-move" data-id="${r.id}" data-d="-1" aria-label="لأعلى"${i === 0 ? ' disabled' : ''}>${icon('chevron-down', 's')}</button>` +
+        `<button data-act="region-move" data-id="${r.id}" data-d="1" aria-label="لأسفل"${i === regs.length - 1 ? ' disabled' : ''}>${icon('chevron-down', 's')}</button></span></div>`;
+    }).join('') + '</div><p class="faint" style="font-size:.82rem;margin:10px 6px">الترتيب هنا هو ترتيب جولتك اليومية (يُستعمل في «جولة اليوم» لاحقًا).</p>'
+    : '<div class="card">' + emptyState('map-pin', 'لا مناطق بعد', 'قسّم زبائنك حسب الحي أو الشارع لتسهيل الجولة.', `<button class="btn primary" data-act="region-new">${icon('plus')}أضف منطقة</button>`) + '</div>';
+  return { tab: 'more', title: 'المناطق', back: true, html: html + (regs.length ? `<button class="fab" data-act="region-new" aria-label="منطقة جديدة">${icon('plus')}</button>` : '') };
+}
+
+/* ---------------- الأسعار ---------------- */
+function periodRows(table, list, cur) {
+  return list.slice().sort((a, b) => (a.from < b.from ? 1 : -1)).map((pp) =>
+    `<div class="tl-item tap${cur && cur.id === pp.id ? ' cur' : ''}" data-act="price-edit" data-t="${table}" data-id="${pp.id}"><span class="dot"></span>` +
+    `<span class="rt" style="flex:1;min-width:0"><b class="num">${fmtMoney(pp.price)}</b><span class="faint" style="display:block;font-size:.8rem">` +
+    `من ${esc(fmtDay(pp.from))} ${pp.to ? '← ' + esc(fmtDay(pp.to)) : '← الآن'}${pp.priceNoEmpty ? ' · بلا قشر ' + fmtNum(pp.priceNoEmpty) : ''}${pp.regionPrices ? ' · أسعار مناطق' : ''}</span></span>` +
+    `${icon('chevron-left', 's faint')}</div>`).join('');
+}
+function prices() {
+  const cur = M.currentPeriod('prices');
+  const p = M.priceNow(null, now());
+  const fills = store.all('fillPrices').filter((f) => !f.factoryId);
+  const fcur = M.currentPeriod('fillPrices', (f) => !f.factoryId);
+  const fillNow = M.costNow(now());
+  const list = store.all('prices');
+  const html =
+    (p.price
+      ? `<div class="card pc"><div class="pl">سعر القنينة الآن</div><div class="pv">${fmtNum(p.price)} <small style="font-size:.9rem">د.ع</small></div>` +
+        `<div class="faint" style="font-size:.85rem">${esc(amountWords(p.price))}</div>` +
+        `<div class="ps">${cur ? 'منذ ' + esc(fmtDay(cur.from)) : 'آخر سعر مسجّل (لا فترة مفتوحة)'}${p.period && p.period.priceNoEmpty ? ' · بلا قشر ' + fmtNum(p.period.priceNoEmpty) : ''}</div></div>`
+      : `<div class="note warn">${icon('alert')}<span>لا يوجد سعر للقنينة اليوم — البيع سيطلب السعر كل مرة.</span></div>`) +
+    `<div class="section"><button class="btn primary block big" data-act="price-new" data-t="prices">${icon('plus')}تغيير السعر (فترة جديدة)</button>` +
+    '<p class="faint" style="font-size:.82rem;margin:8px 6px">الحركات القديمة تحتفظ بسعرها. لسعر زبون معيّن: من صفحة الزبون ← تعديل ← سعر خاص.</p></div>' +
+    (list.length ? `<div class="section">${sectionHead('فترات السعر')}<div class="list">${periodRows('prices', list, cur)}</div></div>` : '') +
+    `<div class="section">${sectionHead('سعر التعبئة (تكلفة القنينة من المعمل)', `<button class="link" data-act="price-new" data-t="fillPrices">${icon('plus', 's')}جديد</button>`)}` +
+    (fillNow != null
+      ? `<div class="card pc"><div class="pl">تكلفة التعبئة الآن</div><div class="pv">${fmtNum(fillNow)} <small style="font-size:.9rem">د.ع</small></div>` +
+        `<div class="ps">${p.price ? 'ربح القنينة ≈ ' + fmtNum(p.price - fillNow) : ''}</div></div>`
+      : `<div class="note info">${icon('info')}<span>بلا سعر تعبئة لا يُحسب الربح بدقة. أضفه مرة واحدة.</span></div>`) +
+    (fills.length ? `<div class="list" style="margin-top:10px">${periodRows('fillPrices', fills, fcur)}</div>` : '') + '</div>';
+  return { tab: 'more', title: 'الأسعار', back: true, html };
+}
+
+/* ---------------- سجل النشاط وسلة المحذوفات ---------------- */
+const MOVE_KINDS = {};
+GROUPS.forEach((g) => { if (g[2]) g[2].forEach((k) => { MOVE_KINDS[k] = g[0]; }); });
+function logList(st) {
+  const qn = (st.q || '').trim();
+  let list = store.all('log').slice().sort((a, b) => b.at - a.at);
+  if (st.group && st.group !== 'all') list = list.filter((l) => (MOVE_KINDS[l.kind] || 'other') === st.group);
+  if (qn) list = list.filter((l) => String(l.text || '').indexOf(qn) >= 0);
+  if (!list.length) return '<div class="card">' + emptyState('history', 'لا شيء هنا', qn ? 'لا نتائج للبحث.' : 'كل ما تسجّله يظهر هنا.') + '</div>';
+  const shown = list.slice(0, st.limit || 100);
+  let lastDay = '';
+  let h = '';
+  shown.forEach((l) => {
+    const dk = dayKey(l.at);
+    if (dk !== lastDay) {
+      if (lastDay) h += '</div>';
+      h += `<div class="day-h">${esc(dayLabel(l.at))}<span>${esc(fmtDate(l.at, true))}</span></div><div class="list">`;
+      lastDay = dk;
+    }
+    const k = kindOf(l.kind);
+    const m = l.movementId ? store.get('movements', l.movementId) : null;
+    h += `<div class="mv${l.undone ? ' del' : ''}${m ? ' tap" data-act="mv" data-id="' + m.id : ''}"><span class="ri ${KINDLESS[l.kind] || k.c}">${icon(KINDLESS_IC[l.kind] || k.icon)}</span>` +
+      `<span class="mt"><b>${esc(l.text || '')}</b><span>${esc(fmtTime(l.at))}${l.undone ? ' · تُراجع عنه' : ''}${m && m.deleted && !l.undone ? ' · محذوفة' : ''}</span></span></div>`;
+  });
+  h += '</div>';
+  if (list.length > shown.length) h += `<button class="btn block" style="margin-top:10px" data-act="log-more">المزيد (${fmtNum(list.length - shown.length)})</button>`;
+  return h;
+}
+const KINDLESS = { factory: 'c-amber', customer: 'c-blue', region: 'c-blue', prices: 'c-green', fillPrices: 'c-green', settings: 'c-gray', backup: 'c-green' };
+const KINDLESS_IC = { factory: 'factory', customer: 'user', region: 'map-pin', prices: 'tag', fillPrices: 'tag', settings: 'settings', backup: 'backup' };
+function trashList() {
+  const since = now() - 30 * DAY;
+  const items = [];
+  store.allRaw('movements').forEach((m) => { if (m.deleted && (m.deletedAt || m.updatedAt) >= since) items.push({ t: 'movements', r: m }); });
+  store.allRaw('customers').forEach((c) => { if (c.deleted && !c.walkIn && (c.deletedAt || c.updatedAt) >= since) items.push({ t: 'customers', r: c }); });
+  store.allRaw('regions').forEach((r) => { if (r.deleted && (r.deletedAt || r.updatedAt) >= since) items.push({ t: 'regions', r }); });
+  items.sort((a, b) => (b.r.deletedAt || b.r.updatedAt) - (a.r.deletedAt || a.r.updatedAt));
+  if (!items.length) return '<div class="card">' + emptyState('trash', 'السلة فارغة', 'المحذوفات تبقى هنا 30 يومًا ويمكن استرجاعها.') + '</div>';
+  return '<div class="list">' + items.slice(0, 200).map((it) => {
+    const r = it.r;
+    let ic, c, title, sub;
+    if (it.t === 'movements') { const k = kindOf(r.kind); ic = k.icon; c = k.c; title = k.label + (M.whoOf(r) ? ' · ' + M.whoOf(r) : ''); sub = mvDetail(r); }
+    else if (it.t === 'customers') { ic = 'user'; c = 'c-blue'; title = 'زبون: ' + r.name; sub = 'مع كل حركاته'; }
+    else { ic = 'map-pin'; c = 'c-blue'; title = 'منطقة: ' + r.name; sub = ''; }
+    return `<div class="mv"><span class="ri ${c}">${icon(ic)}</span><span class="mt"><b>${esc(title)}</b>` +
+      `<span>${esc([sub, 'حُذف ' + relDays(r.deletedAt || r.updatedAt)].filter(Boolean).join(' · '))}</span></span>` +
+      `<button class="btn ghost" style="min-height:40px;padding:4px 10px" data-act="restore" data-t="${it.t}" data-id="${r.id}">${icon('restore', 's')}استرجاع</button></div>`;
+  }).join('') + '</div>';
+}
+function log(p, ctx) {
+  const st = ctx.state('log', { tab: 'log', group: 'all', q: '', limit: 100 });
+  const tabs = `<div class="seg" style="margin-bottom:12px"><button class="${st.tab === 'log' ? 'on' : ''}" data-act="log-tab" data-v="log">${icon('history')}النشاط</button>` +
+    `<button class="${st.tab === 'trash' ? 'on' : ''}" data-act="log-tab" data-v="trash">${icon('trash')}المحذوفات</button></div>`;
+  const html = st.tab === 'trash' ? tabs + trashList()
+    : tabs + `<div class="field" style="margin-bottom:8px"><input class="input" type="search" data-bind="log.q" data-live="#log-list" value="${esc(st.q)}" placeholder="ابحث في السجل…" autocomplete="off"></div>` +
+      `<div class="chips">${GROUPS.map((g) => `<button class="chip${st.group === g[0] ? ' on' : ''}" data-act="log-group" data-v="${g[0]}">${esc(g[1])}</button>`).join('')}</div>` +
+      `<div id="log-list">${logList(st)}</div>`;
+  return { tab: 'more', title: 'سجل النشاط', back: true, html };
+}
+
+/* ---------------- الترحيب (أول تشغيل) ---------------- */
+function welcome(p, ctx) {
+  const st = ctx.state('welcome', { step: 0, shopName: '', price: '', fill: '', full: 0, empty: 0, atFac: 0, facName: '', cash: '' });
+  const steps = `<div class="w-steps">${[0, 1, 2, 3].map((i) => `<i class="${i <= st.step ? 'on' : ''}"></i>`).join('')}</div>`;
+  const hero = (ic, t, s) => `<div class="w-hero"><div class="ei">${icon(ic)}</div><h2>${esc(t)}</h2>${s ? `<p>${esc(s)}</p>` : ''}</div>`;
+  const nav = (next, skip) => `<div class="w-foot">${st.step > 0 && st.step < 4 ? `<button type="button" class="btn big" data-act="w-back">${icon('arrow-right')}رجوع</button>` : ''}` +
+    `<button class="btn primary big" type="submit">${next}</button></div>` +
+    (skip ? `<button type="button" class="btn ghost block" style="margin-top:8px" data-act="w-skip">${skip}</button>` : '');
+  let body;
+  if (st.step === 0) {
+    body = hero('flame-fill', 'أهلًا بك في وكيل الغاز', 'دفترك في جيبك: البيع والديون والقناني، بلا إنترنت.') +
+      `<div class="field"><label>اسمك أو اسم المحل</label><input class="input" name="shopName" value="${esc(st.shopName)}" placeholder="مثلًا: أبو علي للغاز" autocomplete="off"></div>` +
+      nav('التالي', 'تخطّي الإعداد — سأضبطه لاحقًا');
+  } else if (st.step === 1) {
+    body = hero('tag', 'كم سعر القنينة؟', 'سعر التبديل (ممتلئة مقابل قشرة). يمكن تغييره بأي وقت.') +
+      `<div class="field"><label>سعر القنينة</label><input class="input money big-in" name="price" data-money inputmode="numeric" value="${esc(st.price)}" placeholder="مثلًا 10,000" autocomplete="off"></div>` +
+      `<div class="field"><label>كم تدفع للمعمل على تعبئة القنينة؟ (اختياري — لحساب الربح)</label><input class="input money" name="fill" data-money inputmode="numeric" value="${esc(st.fill)}" placeholder="مثلًا 7,000" autocomplete="off"></div>` +
+      nav('التالي');
+  } else if (st.step === 2) {
+    body = hero('stock', 'كم قنينة عندك الآن؟', 'عُدّها كما هي اليوم. هذه نقطة البداية.') +
+      `<div class="field"><label>ممتلئة</label>${stepper('full', st.full, { min: 0, max: 9999 })}</div>` +
+      `<div class="field"><label>فارغة (قشر)</label>${stepper('empty', st.empty, { min: 0, max: 9999, small: true })}</div>` +
+      `<div class="field"><label>عند المعمل الآن (اختياري)</label>${stepper('atFac', st.atFac, { min: 0, max: 9999, small: true })}</div>` +
+      `<div class="field"><label>اسم المعمل (اختياري)</label><input class="input" name="facName" value="${esc(st.facName)}" placeholder="مثلًا: معمل الرشيد" autocomplete="off"></div>` +
+      '<p class="faint" style="font-size:.82rem;margin:0 6px 10px">الأمانات والديون عند الزبائن تُضاف لكل زبون عند إنشائه.</p>' +
+      nav('التالي');
+  } else if (st.step === 3) {
+    body = hero('wallet', 'كم نقدًا معك الآن؟', 'ليكون «النقد في اليد» صحيحًا من أول يوم.') +
+      `<div class="field"><label>النقد الحالي</label><input class="input money big-in" name="cash" data-money inputmode="numeric" value="${esc(st.cash)}" placeholder="0" autocomplete="off"></div>` +
+      nav(`${icon('check')}إنهاء الإعداد`);
+  } else {
+    body = hero('check-circle', 'جاهز!', 'جرّب الآن أهم ميزة: اكتب الجملة كما تقولها.') +
+      `<div class="card tap" data-act="w-try" style="margin-bottom:12px"><div class="rc-h"><span class="ri c-green">${icon('bolt')}</span><b>جرّب «سجّل»</b></div>` +
+      '<div class="rc-l">أحمد أخذ قنينتين</div><p class="faint" style="font-size:.82rem;margin-top:4px">سيُقترح إنشاء الزبون «أحمد» — وتستطيع التراجع فورًا.</p></div>' +
+      `<button type="button" class="btn primary block big" data-act="w-done">${icon('home')}ابدأ العمل</button>`;
+  }
+  return { tab: 'home', title: 'الإعداد', bare: true, html: `<div class="welcome">${steps}<form data-form="welcome" id="w-form">${body}</form></div>` };
+}
+
+/* ---------------- النسخ الاحتياطي ---------------- */
+function backup(p, ctx) {
+  const st = ctx.state('backup', { list: null, loading: false });
+  const s = store.getSettings();
+  if (!st.list && !st.loading) setTimeout(() => ctx.run('bk-load'), 0);
+  const ext = s.lastExternalBackupAt;
+  const html =
+    (ext && now() - ext < 7 * DAY ? '' : `<div class="note warn" style="margin-bottom:12px">${icon('alert')}<span>${ext ? 'آخر نسخة خارج الهاتف ' + esc(relDays(ext)) : 'لا توجد نسخة خارج الهاتف بعد'} — لو ضاع الهاتف تضيع البيانات. صدّر نسخة واحفظها في واتساب أو Drive.</span></div>`) +
+    `<div class="card bk-big">${icon('cloud-up')}<b>تصدير نسخة كاملة</b><span>ملف واحد مضغوط فيه كل شيء (بلا رمز القفل)</span>` +
+    `<button class="btn primary block big" style="margin-top:12px" data-act="bk-export">${icon('download')}تصدير وحفظ</button>` +
+    (ext ? `<span style="margin-top:8px">آخر تصدير: ${esc(fmtDate(ext, true) + ' ' + fmtTime(ext))}</span>` : '') + '</div>' +
+    `<div class="section">${sectionHead('الاستعادة من ملف')}<div class="card">` +
+    '<p class="muted" style="font-size:.9rem;margin-bottom:10px">اختر ملف نسخة (.json.gz أو .json). ستُعرض محتوياته قبل أي تغيير، وتُؤخذ نسخة تلقائية من الوضع الحالي أولًا.</p>' +
+    `<button class="btn block" data-act="bk-import">${icon('restore')}اختيار ملف…</button>` +
+    '<input type="file" class="file-in" id="bk-file" accept=".gz,.json,application/json,application/gzip,application/octet-stream"></div></div>' +
+    `<div class="section">${sectionHead('النسخ اليومية داخل الهاتف', `<button class="link" data-act="bk-now">${icon('plus', 's')}نسخة الآن</button>`)}` +
+    (st.list == null ? '<div class="card"><p class="faint">جارٍ التحميل…</p></div>'
+      : st.list.length ? '<div class="list">' + st.list.map((b) =>
+        `<div class="row"><span class="ri c-green">${icon('database')}</span><span class="rt"><b>${esc(b.label)}</b><span>${esc(b.sub)}</span></span>` +
+        `<button class="btn ghost" style="min-height:40px;padding:4px 10px" data-act="bk-restore-internal" data-name="${esc(b.name)}">${icon('restore', 's')}استعادة</button></div>`).join('') + '</div>'
+        : '<div class="card"><p class="faint">لا نسخ بعد — تُؤخذ نسخة تلقائيًا كل يوم عند فتح التطبيق.</p></div>') +
+    `<p class="faint" style="font-size:.82rem;margin:8px 6px">يُحتفظ بآخر ${s.backupKeep || 7} نسخ يومية. هذه تحمي من الخطأ، لا من ضياع الهاتف.</p></div>`;
+  return { tab: 'more', title: 'النسخ الاحتياطي', back: true, html };
+}
+
+/* ---------------- تجربة المكوّنات (للمطوّر، مخفية) ---------------- */
 function dev(p, ctx) {
   const st = ctx.state('dev', { qty: 3 });
   const n = store.all('notes').length;
   const html =
-    '<div class="note info">' + icon('info') + '<span>صفحة لاختبار مكوّنات المرحلة 0 على الجهاز: الشيت، التوست مع التراجع، التأكيد، المُدرِج، والمبلغ بالحروف. تُحذف لاحقًا.</span></div>' +
     `<div class="section">${sectionHead('المُدرِج')}<div class="card">` +
-    stepper('qty', st.qty, { min: 0, max: 999 }) + quickNums('qty', [1, 2, 3, 4, 5], st.qty) + '</div></div>' +
+    stepper('qty', st.qty, { min: 0, max: 999 }) + '</div></div>' +
     `<div class="section">${sectionHead('حقل مبلغ (data-money)')}<div class="card"><div class="field" style="margin:0">` +
     '<label>المبلغ</label><input class="input money" data-money inputmode="numeric" placeholder="0" autocomplete="off"></div></div></div>' +
-    `<div class="section">${sectionHead('أمثلة المبلغ بالحروف')}<div class="list">` +
-    [1000, 2000, 10000, 25000, 250000, 1500000].map((v) =>
-      `<div class="row"><span class="rt"><b class="num">${fmtNum(v)}</b><span>${esc(amountWords(v))}</span></span></div>`).join('') +
-    '</div></div>' +
     `<div class="section">${sectionHead('الشيت والتوست والتخزين')}<div class="card">` +
     `<p class="muted" style="margin-bottom:12px">ملاحظات تجريبية محفوظة في IndexedDB: <b class="num" data-test="note-count">${n}</b></p>` +
     `<button class="btn primary block big" data-act="demo-sheet">${icon('plus')}افتح شيت وأضف ملاحظة</button>` +
@@ -181,4 +642,9 @@ function dev(p, ctx) {
   return { tab: 'more', title: 'تجربة المكوّنات', back: true, html };
 }
 
-export const ROUTES = { home, customers, stock, more, settings, dev };
+export const ROUTES = { home, customers, customer, stock, more, settings, regions, prices, log, welcome, backup, dev };
+// أجزاء تُحدَّث وحدها أثناء الكتابة في حقل بحث (بلا إعادة رسم الشاشة)
+export const LIVE = {
+  '#cust-list': (ctx) => custListHtml(ctx.state('customers')),
+  '#log-list': (ctx) => logList(ctx.state('log')),
+};

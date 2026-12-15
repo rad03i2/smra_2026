@@ -26,6 +26,18 @@
   - `www/js/fx.js` الاهتزاز `haptic(kind)` + `sfx` (الأصوات في المرحلة 1).
   - `native/droid/MainActivity.java` (OVER_SCROLL_NEVER + تسجيل DroidPlugin)، `DroidPlugin.java` (`setBars` لألوان أشرطة النظام).
   - `scripts/`: `build-icons.mjs` + `icons.json` (sprite)، `copy-fonts.mjs` (Cairo)، `build-app-icon.mjs` (أيقونة التطبيق)، `patch-android.sh`، `ci-keystore.sh`، `ci-release.sh`.
+  - **المرحلة 1** (كلها بلا bundler، تُقرأ الإضافات الأصلية من `window.Capacitor.Plugins.X` مباشرة):
+  - `calc.js` نقي: `effect(m)` جدول الأثر، `compute(data,{now})` ← `{F,E,AF,H,owned,expectedOwned,cash,debtTotal,…, cust[id]{B,H,status,debtDays,need,…}, fac[id]{FB,AF}, days[dayKey], today, after[mvId], issues, moves}`، `priceFor/costFor/planPeriod/activePeriod/groupByDay/sumDays`.
+  - `parser.js` نقي: `parse(text, ctx)`، `buildIndex(list,isFactory)`، `wordsToNumber`، `tokenize`.
+  - `kinds.js`: `KIND` (اسم/أيقونة/لون لكل نوع)، `describe(m,who)` جملة السجل، `toastText`، `bottles/empties` (المثنى «قنينتين/قشرتين»)، `GROUPS`.
+  - `model.js` طبقة المجال (مخزّنة حتى أول كتابة عبر `store.ver()`): `ix()`، `customers/factories/regions`، `cstat/fstat`، `searchCustomers`، `parseCtx()`، `priceNow/costNow/currentPeriod/savePeriod`، **`record(mv,{newCustomer,walkIn,newFactory})`** (كتابة ذرّية + سطر سجل)، `updateMove/removeMove`، `saveCustomer(rec, openings)`، `deleteCustomer`، `movesOf`، `sameName`. «زبون عابر» سجل داخلي `walkIn:true` مخفي من القوائم.
+  - `sheets.js` شيتات الحركات: `saleSheet, moneySheet(kind), emptySheet, facSheet, expenseSheet, stockSheet(purchase|damage|adjust), detailSheet, todaySheet, checkSheet, alertsSheet, editMove, deleteMove` + `avatar, balanceText`. كل شيت يحدّث أجزاءه فقط (لا إعادة رسم أثناء الكتابة).
+  - `rec.js` شيت «سجّل»: `recSheet(prefill)`، `plan(r, st)` (نتيجة المحلّل ← حركة جاهزة + أسطر المعاينة + الناقص)، `origWords` (الاسم الجديد بإملاء المستخدم). Enter = تأكيد، ↑↓ = السجل، ذاكرة الأسماء المستعارة.
+  - `editors.js`: `customerForm` (مع الأرصدة الافتتاحية)، `confirmDeleteCustomer`، `regionForm`، `moveRegion`، `priceForm({table:'prices'|'fillPrices'})`.
+  - `backup-core.js` نقي (يُختبر في Node): `pack/unpack` (البصمة SHA-256 على نص payload حرفيًا)، `encode/decode` (gzip بـCompressionStream وإلا JSON)، `mergePlan`، `toB64/fromB64`.
+  - `backup.js`: `autoDaily()` (نسخة يومية عند الإقلاع، يُحتفظ بـ7 + 3 «قبل الاستعادة»)، `listInternal/readInternal`، `exportFile()` (أصليًا `Droid.saveFile` ← نافذة «حفظ باسم»؛ متصفحًا تنزيل)، `readPicked(file)`، `applyRestore(r,'replace'|'merge')`. النسخ الداخلية: `Filesystem` Directory.DATA/backups أصليًا، وقاعدة IndexedDB `gas-backups` في المتصفح.
+  - `views.js` الشاشات: home, customers, customer/:id, stock, more, settings, regions, prices, log (+السلة)، welcome، backup، dev (مخفية، للاختبار). `LIVE[sel]` أجزاء تُحدَّث وحدها أثناء البحث (`data-live`).
+  - `forms.js` كل الإجراءات (`data-act`): الحركات (`sale/payment/debt/credit/refund/empty/empty-lend/fac-send/fac-recv/expense` مع `data-cid`)، الزبائن، المناطق، الأسعار، السجل، الترحيب (`forms.welcome`)، النسخ (`bk-*`). `<input data-setting="k">` يُحفظ عند change. `ctx.run(name)` لتشغيل إجراء من شاشة.
 
 ## نمط الكود (مجرّب)
 - التنقل: `data-href="#/x"` + مستمع واحد (لا `<a href="#">`). `ctx.go(path)` يستعمل `location.replace` ومكدّسًا داخليًا `stack`؛ التبويبات الجذرية (home/customers/stock/more) تفرّغ المكدّس.
@@ -68,9 +80,9 @@
 - لا تحذف مسودة `signing-key` ولا تغيّر `KEYSTORE_PASS`، وإلا انكسر التحديث فوق النسخ المثبّتة.
 
 ## الاختبار
-- `npm test` ← `tests/words.test.mjs` (amountWords 39 قيمة + الأرقام + التطبيع)، `tests/syntax.test.mjs`، `tests/css.test.mjs`.
-- `npm run e2e` ← `tests/e2e/run.mjs` (Playwright، خادم داخلي، 390×844 DSF2 + تابلت 600 و1280): الثيم يبقى بعد التحميل، حجم الخط، حفظ الفلتر/البحث عند الرجوع، زر الرجوع، شيت «سجّل»، data-money بالهندي، المُدرِج، IndexedDB + التراجع + البقاء بعد التحميل، مرآة WAL، WebView بلا roundRect. اللقطات في `tests/e2e/shots/` (أو `SHOTS_DIR`).
-- ما لا يُختبر إلا على جهاز: الإشعارات وصوت القناة، الصوت، الطباعة، واتساب، جهات الاتصال، البصمة، الاهتزاز، زر الرجوع الأصلي، شاشة البداية، ألوان أشرطة النظام، التحديث فوق نسخة سابقة.
+- `npm test` (116) ← `words` (amountWords) + `calc` (21+: الأثر، FIFO، الأسعار، 50k حركة) + `parser` (72: كل جمل 9.10 و23.1) + `backup` (تصدير←استعادة، التلف، الدمج) + `syntax` + `css`.
+- `npm run e2e` ← `tests/e2e/run.mjs` (24 خطوة، Playwright، 390×844 DSF2 + تابلت 600 و1280): سيناريوهات 21.3 (الترحيب، بيع نقدي بـ«سجّل» مع زبون جديد، بيع بقشرة دينًا، تسديد زائد ← له علينا ← خصم، التراجع، 10 جمل + استعلام، البحث/الفلاتر/الرجوع، الحذف والسلة، تصدير ← مسح ← استعادة + دمج، النسخة اليومية) + اختبارات المرحلة 0 (الثيم، الخط، الرجوع، data-money، المُدرِج، IndexedDB، WAL، WebView قديم بلا roundRect ولا CompressionStream). `seed(page)` يتخطى الترحيب ببيانات سريعة. اللقطات في `tests/e2e/shots/` (أو `SHOTS_DIR`). انتبه: التوست السابق قد يبقى ظاهرًا — انتظر نصّه لا مجرد `.toast`.
+- ما لا يُختبر إلا على جهاز: الإشعارات وصوت القناة، تأخّر الأصوات، الطباعة، روابط tel:/واتساب، جهات الاتصال، البصمة، الاهتزاز، زر الرجوع الأصلي، شاشة البداية، ألوان أشرطة النظام، نافذة «حفظ باسم» (`Droid.saveFile`)، نسخ Filesystem اليومية، التحديث فوق نسخة سابقة.
 
 ## دروس المولدة (القسم 22) — لا تكررها
 1. لا `<a href="#">` للتنقل؛ منع contextmenu/dragstart عالميًا عدا الحقول؛ `-webkit-touch-callout:none`.
@@ -93,3 +105,12 @@
   - `.gitignore` يجب أن يكون `/android/` (مرسّخ للجذر) وإلا تجاهل `branding/android/res`.
   - من بيئة Claude: قراءة runs/jobs/logs مسموحة عبر `gh api`، لكن الأسرار (actions/secrets) ممنوعة — المستخدم يضيف `KEYSTORE_PASS` بنفسه.
   - تغييرات `*.md` فقط لا تشغّل البناء (paths-ignore).
+
+### المرحلة 1 — القلب (2026-12-15)
+- المستخدم كتب «المرحلة الثانية» = ثاني مرحلة بعد الأساس، أي **المرحلة 1 في الوثيقة** (القلب). المرحلة 2 القادمة: المعامل كاملة، التقارير، المصروفات، الملاحظات/التذكيرات، الجولة.
+- الأصوات: 13 ملف WAV حقيقي من `@fastmotion/sfx` (CC0، ترخيص في `www/sounds/LICENSES.md`) بـ `npm run sounds` (ffmpeg: قص الصمت، تطبيع −1 dBFS، 44.1k أحادي). `fx.js`: `sfx.play/preview/hush/setVolume`، `fxFor(kind)` صوت+اهتزاز لكل حركة، يُفتح AudioContext بعد أول لمسة.
+- محرّك الحسابات + المحلّل + كل شيتات الحركات + «سجّل» بمعاينة حيّة + الشاشات الحقيقية + الترحيب (4 خطوات: الاسم، السعر وسعر التعبئة، المخزون والمعمل، النقد) + النسخ الاحتياطي (يومي داخلي، تصدير، استعادة باستبدال يتطلب كتابة «استبدال» أو دمج، ونسخة «قبل الاستعادة» تلقائية).
+- `store.replaceAll(data)` (يفرّغ مرآة WAL حتى لا تُعاد حركات قديمة، ويحفظ رمز القفل) و`store.mergeAll(changes, logText)` (يكتب السجلات بطوابعها الأصلية).
+- قرارات: الاسم غير المعروف في «سجّل» = زبون جديد افتراضيًا (مع شرائح الأسماء القريبة للتبديل)؛ بيع بلا زبون ودفع كامل = «زبون عابر»؛ «دين جديد» اليومي = الزيادة الفعلية في الدين الموجب (البيع المخصوم من رصيد دائن ليس دينًا)؛ التوست يظهر أعلى الشاشة عند فتح شيت (`html.sheet-open`)؛ مفاتيح الأيام تُعرض بـ`fmtDay` (لا خامًا لأنها تنقلب في RTL).
+- CSS: داخل الصفوف استعمل `>` (`.pt > span`) لأن `span` المتداخلة (ألوان الرصيد) كانت تصير block وتنكسر الأسطر.
+- `DroidPlugin.saveFile` (ACTION_CREATE_DOCUMENT + `@ActivityCallback`) و`@capacitor/filesystem` أُضيفا — يُترجمان في CI فقط.

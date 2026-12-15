@@ -10,15 +10,18 @@
     "e2e": "node tests/e2e/run.mjs",
     "icons": "node scripts/build-icons.mjs",
     "fonts": "node scripts/copy-fonts.mjs",
-    "app-icon": "node scripts/build-app-icon.mjs"
+    "app-icon": "node scripts/build-app-icon.mjs",
+    "sounds": "node scripts/build-sounds.mjs"
   },
   "dependencies": {
     "@capacitor/android": "^7.6.11",
     "@capacitor/app": "^7.1.2",
     "@capacitor/cli": "^7.6.11",
-    "@capacitor/core": "^7.6.11"
+    "@capacitor/core": "^7.6.11",
+    "@capacitor/filesystem": "^7.1.9"
   },
   "devDependencies": {
+    "@fastmotion/sfx": "^0.7.0",
     "@fontsource/cairo": "^5.3.1",
     "@material-symbols/svg-400": "^0.51.0",
     "@tabler/icons": "^3.57.0",

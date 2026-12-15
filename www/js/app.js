@@ -6,6 +6,13 @@ import { esc } from './util.js';
 import { ROUTES } from './views.js';
 import { bindForms, actions, forms } from './forms.js';
 import * as util from './util.js';
+import { initFx, sfx } from './fx.js';
+import * as M from './model.js';
+import * as calc from './calc.js';
+import * as parser from './parser.js';
+import * as sheets from './sheets.js';
+import * as BK from './backup.js';
+import * as BC from './backup-core.js';
 
 const $ = (id) => document.getElementById(id);
 const html = document.documentElement;
@@ -100,10 +107,10 @@ function saveScroll() {
 function topbar(v, r) {
   const backBtn = v.back || ROOTS.indexOf(r.name) < 0
     ? `<button class="tb-btn" data-act="nav-back" aria-label="رجوع">${icon('arrow-right')}</button>` : '';
-  const tools = v.back ? '' :
+  const tools = v.tools != null ? v.tools : v.back || v.bare ? '' :
     `<button class="tb-btn" data-act="soon" aria-label="بحث شامل">${icon('search')}</button>` +
     `<button class="tb-btn" data-act="soon" aria-label="التذكيرات">${icon('bell')}</button>`;
-  $('top').innerHTML = `<div class="topbar">${backBtn}<div class="title">${esc(v.title || '')}</div>${tools}</div>`;
+  $('top').innerHTML = `<div class="topbar">${v.bare ? '<span style="width:8px"></span>' : backBtn}<div class="title">${esc(v.title || '')}</div>${tools}</div>`;
 }
 
 function tabsHtml() {
@@ -113,8 +120,16 @@ function tabsHtml() {
     t('stock', 'stock', 'المخزون') + t('more', 'more', 'المزيد');
 }
 
+// أول تشغيل بلا بيانات ← شاشة الترحيب
+function needsWelcome() {
+  return !store.getSettings().onboarded && !store.all('movements').length && !store.all('customers').length;
+}
 function render() {
   const r = parseRoute();
+  if (r.name !== 'welcome' && needsWelcome()) {
+    location.replace('#/welcome');
+    return;
+  }
   let v;
   try {
     v = ROUTES[r.name](r.params, ctx);
@@ -124,6 +139,7 @@ function render() {
   }
   const changed = r.key !== lastKey;
   topbar(v, r);
+  html.classList.toggle('bare', !!v.bare);
   const view = $('view');
   view.innerHTML = `<div class="wrap${changed ? ' page-in' : ''}">${v.html}</div>`;
   ui.hydrateMoney(view);
@@ -161,6 +177,7 @@ if (mq) {
 /* ---------------- السياق المشترك للنماذج والشاشات ---------------- */
 const ctx = {
   go, back, schedule, render, state, applyTheme, isNative,
+  run(name, el) { return actions[name] ? actions[name](el || null, ctx) : null; },
   appInfo: { build: '', version: '' },
   closeSheetOf(el) {
     const s = ui.topSheet();
@@ -173,6 +190,7 @@ actions['nav-back'] = () => back();
 async function boot() {
   $('tabs').innerHTML = tabsHtml();
   ui.initUi();
+  initFx();
   bindForms(ctx);
   await Promise.all([store.open(), ui.loadSprite()]);
   store.on(() => schedule(true));
@@ -181,6 +199,8 @@ async function boot() {
   render();
   if (store.status.memOnly) toast('تحذير: التخزين غير متاح — البيانات لن تُحفظ!', { kind: 'err', ms: 8000 });
   if (store.status.recovered) toast(`استُعيدت ${store.status.recovered} حركة من المرآة بعد انقطاع مفاجئ`, { kind: 'ok', ms: 5000 });
+  // النسخة اليومية الداخلية بعد استقرار الواجهة
+  setTimeout(() => { BK.autoDaily().catch((e) => console.warn('backup', e)); }, 2500);
 
   if (Plugins.App) {
     Plugins.App.addListener('backButton', onBackButton);
@@ -196,7 +216,7 @@ async function boot() {
 }
 
 // للاختبار (Playwright): البذر السريع والتحقق من الأرقام
-window.__app = { store, ui, util, ctx, actions, forms, isNative };
+window.__app = { store, ui, util, ctx, actions, forms, isNative, M, calc, parser, sheets, BK, BC, sfx };
 
 boot().catch((e) => {
   console.error(e);

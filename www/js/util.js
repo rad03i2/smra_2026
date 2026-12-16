@@ -39,7 +39,7 @@ export function fmtNum(n) {
   n = Math.round(Number(n) || 0);
   const neg = n < 0;
   const s = String(Math.abs(n)).replace(/\B(?=(\d{3})+(?!\d))/g, ',');
-  return neg ? `-${s}` : s;
+  return neg ? `\u200e-${s}` : s; // LRM: حتى لا تنقلب إشارة السالب إلى يمين الرقم في RTL
 }
 export const CUR = 'د.ع';
 export function fmtMoney(n) {
@@ -195,6 +195,16 @@ export function countWord(n, forms) {
 export const DAY_FORMS = ['يوم واحد', 'يومان', 'أيام', 'يومًا'];
 
 // «اليوم» / «أمس» / «قبل يومين» / «قبل 5 أيام» / «قبل 12 يومًا»
+const WEEKDAYS = ['الأحد', 'الاثنين', 'الثلاثاء', 'الأربعاء', 'الخميس', 'الجمعة', 'السبت'];
+// يوم قادم أو ماضٍ للتذكيرات: «اليوم» «غدًا» «الخميس» «أمس» أو التاريخ
+export function whenDay(ms, ref) {
+  const d = daysBetween(ref == null ? Date.now() : ref, ms);
+  if (d === 0) return 'اليوم';
+  if (d === 1) return 'غدًا';
+  if (d === -1) return 'أمس';
+  if (d > 1 && d < 7) return WEEKDAYS[new Date(ms).getDay()];
+  return fmtDate(ms);
+}
 export function relDays(ms, ref) {
   const d = daysBetween(ms, ref == null ? Date.now() : ref);
   if (d <= 0) return 'اليوم';

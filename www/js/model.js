@@ -25,6 +25,7 @@ export const regions = memo(() => store.all('regions').slice().sort((a, b) => (a
 export const ix = memo(() => compute({
   customers: store.all('customers'),
   factories: store.all('factories'),
+  orders: store.all('orders'),
   movements: store.all('movements'),
   settings: store.getSettings(),
 }, { now: now() }));
@@ -126,7 +127,7 @@ function walkInRec() {
 
 /* ---------------- تسجيل الحركات ---------------- */
 const SNAP = ['kind', 'at', 'customerId', 'factoryId', 'typeId', 'full', 'empty', 'unitPrice', 'unitCost', 'amount', 'paid', 'discount',
-  'note', 'source', 'cmdText', 'opening', 'cashless', 'category'];
+  'note', 'source', 'cmdText', 'opening', 'cashless', 'category', 'fromAF', 'orderId'];
 
 function clean(m) {
   const o = {};
@@ -169,7 +170,16 @@ export async function record(mv, opts) {
   }
   if (!who) who = m.customerId ? custName(m.customerId) : (m.factoryId ? facName(m.factoryId) : '');
   changes.unshift({ table: 'movements', rec: m });
-  const r = await store.write(changes, { log: { text: describe(m, who), kind: m.kind } });
+  // حركات مرافقة في المعاملة نفسها (مثل قناني رفضها المعمل عند الاستلام)
+  (opts.also || []).forEach((a) => {
+    const x = clean(a);
+    if (!x.at) x.at = m.at;
+    if (!x.typeId) x.typeId = m.typeId;
+    if (!x.source) x.source = m.source;
+    if (a.factoryId === undefined && m.factoryId) x.factoryId = m.factoryId;
+    changes.push({ table: 'movements', rec: x });
+  });
+  const r = await store.write(changes, { log: { text: describe(m, who) + ((opts.also || []).length ? ' + ' + opts.also.map((a) => describe(a, who)).join(' + ') : ''), kind: m.kind } });
   return { rec: r.recs[0], undo: r.undo, who };
 }
 
@@ -178,7 +188,7 @@ export async function updateMove(id, patch) {
   const cur = store.get('movements', id);
   if (!cur) throw new Error('الحركة غير موجودة');
   const m = Object.assign({}, cur, clean(Object.assign({}, cur, patch)));
-  ['unitPrice', 'unitCost', 'discount', 'note', 'cashless'].forEach((k) => {
+  ['unitPrice', 'unitCost', 'discount', 'note', 'cashless', 'orderId'].forEach((k) => {
     if (patch[k] === null || patch[k] === '') delete m[k];
   });
   const who = whoOf(m);
@@ -227,4 +237,75 @@ export function movesOf(field, id) {
 export function sameName(name, exceptId) {
   const n = normAr(name);
   return customers().find((c) => c.id !== exceptId && normAr(c.name) === n) || null;
+}
+
+/* ---------------- المعامل (10.5) ---------------- */
+export async function saveFactory(rec) {
+  const isNew = !rec.id;
+  const f = isNew ? store.stampNew(rec) : Object.assign({}, store.get('factories', rec.id), rec);
+  const r = await store.write([{ table: 'factories', rec: f }], { log: { text: (isNew ? 'معمل جديد: ' : 'تعديل معمل: ') + f.name, kind: 'factory' } });
+  return { rec: r.recs[0], undo: r.undo };
+}
+export async function deleteFactory(id) {
+  const f = store.get('factories', id);
+  return store.remove('factories', id, { log: { text: 'حذف معمل: ' + (f ? f.name : ''), kind: 'factory' } });
+}
+/** آخر معمل تعاملت معه (يُحدد مسبقًا في الشيتات) */
+export function lastFactoryId() {
+  const fs = ix().fac;
+  let best = null;
+  factories().forEach((f) => { if (fs[f.id] && (!best || fs[f.id].lastAt > fs[best].lastAt)) best = f.id; });
+  return best;
+}
+
+/* ---------------- الطلبيات المخطّطة (11.3) ---------------- */
+/** حالة الطلبية مشتقة: planned | partial | done | cancelled */
+export function orderState(o) {
+  const p = ix().ord[o.id] || { received: 0, left: o.qty };
+  let status = o.cancelled ? 'cancelled' : (p.received >= o.qty ? 'done' : (p.received > 0 ? 'partial' : 'planned'));
+  if (o.closed && status !== 'cancelled') status = 'done';
+  return { received: p.received, left: Math.max(0, o.qty - p.received), status };
+}
+export function orders(factoryId) {
+  return store.all('orders').filter((o) => !factoryId || o.factoryId === factoryId)
+    .sort((a, b) => (a.dueDate || '9') < (b.dueDate || '9') ? -1 : ((a.dueDate || '9') > (b.dueDate || '9') ? 1 : a.createdAt - b.createdAt));
+}
+export function openOrders(factoryId) {
+  return orders(factoryId).filter((o) => { const s = orderState(o).status; return s === 'planned' || s === 'partial'; });
+}
+export async function saveOrder(rec) {
+  const isNew = !rec.id;
+  const o = isNew ? store.stampNew(rec) : Object.assign({}, store.get('orders', rec.id), rec);
+  const r = await store.write([{ table: 'orders', rec: o }], { log: { text: (isNew ? 'طلبية جديدة: ' : 'تعديل طلبية: ') + o.qty + ' من ' + facName(o.factoryId), kind: 'order' } });
+  return { rec: r.recs[0], undo: r.undo };
+}
+export async function deleteOrder(id) {
+  const o = store.get('orders', id);
+  return store.remove('orders', id, { log: { text: 'حذف طلبية: ' + (o ? o.qty + ' من ' + facName(o.factoryId) : ''), kind: 'order' } });
+}
+
+/* ---------------- الملاحظات والتذكيرات (10.10) ---------------- */
+export function notes() { return store.all('notes'); }
+export async function saveNote(rec) {
+  const isNew = !rec.id;
+  const n = isNew ? store.stampNew(Object.assign({ done: false }, rec)) : Object.assign({}, store.get('notes', rec.id), rec);
+  const r = await store.write([{ table: 'notes', rec: n }], { log: { text: (isNew ? 'ملاحظة: ' : 'تعديل ملاحظة: ') + n.text, kind: 'note' } });
+  return { rec: r.recs[0], undo: r.undo };
+}
+export async function setNoteDone(id, done) {
+  const n = store.get('notes', id);
+  if (!n) return null;
+  const r = await store.write([{ table: 'notes', rec: Object.assign({}, n, { done: !!done, doneAt: done ? now() : 0 }) }],
+    { log: { text: (done ? 'تم: ' : 'إعادة فتح: ') + n.text, kind: 'note' } });
+  return { rec: r.recs[0], undo: r.undo };
+}
+export async function deleteNote(id) {
+  const n = store.get('notes', id);
+  return store.remove('notes', id, { log: { text: 'حذف ملاحظة: ' + (n ? n.text : ''), kind: 'note' } });
+}
+/** تذكيرات اليوم المفتوحة + المتأخرة (لشارة الجرس) */
+export function dueNotes(at) {
+  const t = at || now();
+  const end = new Date(t); end.setHours(23, 59, 59, 999);
+  return notes().filter((n) => !n.done && n.remindAt && n.remindAt <= end.getTime());
 }

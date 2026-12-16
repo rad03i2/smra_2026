@@ -73,7 +73,8 @@ export function describe(m, who) {
       if (e) parts.push(`القشر ${e > 0 ? '+' : ''}${e}`);
       return `تسوية جرد: ${parts.join('، ') || 'بلا فرق'}`;
     }
-    case 'damage': return `تلف/فقد ${bottles(n + e)} ${e ? 'فارغة' : 'ممتلئة'}`;
+    case 'damage': if (m.fromAF) return `رفض ${who || 'المعمل'} ${bottles(n + e)} (تالفة)`;
+      return `تلف/فقد ${bottles(n + e)} ${e ? 'فارغة' : 'ممتلئة'}`;
     case 'expense': return `مصروف ${fmtMoney(a)}${m.note ? ' — ' + m.note : ''}`;
     case 'cash_in': return `إيداع ${fmtMoney(a)}`;
     case 'cash_out': return `سحب ${fmtMoney(a)}`;

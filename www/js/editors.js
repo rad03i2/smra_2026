@@ -1,6 +1,6 @@
 // نماذج التحرير: الزبون (مع الأرصدة الافتتاحية)، المنطقة، فترة السعر.
-import { icon, toast, openSheet, confirmBox, stepper, moneyVal, hydrateMoney } from './ui.js';
-import { esc, fmtNum, fmtMoney, dayKey, now, toLatin, fmtDay } from './util.js';
+import { icon, toast, openSheet, confirmBox, stepper, quickNums, moneyVal, hydrateMoney } from './ui.js';
+import { esc, fmtNum, fmtMoney, dayKey, now, toLatin, fmtDay, fmtDate, fmtTime, whenDay } from './util.js';
 import { haptic, sfx } from './fx.js';
 import * as store from './store.js';
 import * as M from './model.js';
@@ -174,7 +174,7 @@ export function priceForm(o) {
   const foot = `<div class="btn-row"><button class="btn primary big" data-save>${icon('check')}حفظ</button>` +
     (p ? `<button class="btn big danger-t" data-del>${icon('trash')}حذف</button>` : '') + '</div>';
   return openSheet({
-    title: p ? 'تعديل فترة السعر' : (isFill ? 'سعر تعبئة جديد' : 'سعر جديد'), body, foot,
+    title: p ? 'تعديل فترة السعر' : (isFill ? 'سعر تعبئة جديد' + (o.factoryId ? ' — ' + M.facName(o.factoryId) : '') : 'سعر جديد'), body, foot,
     onOpen(el, sheet) {
       hydrateMoney(el);
       if (!p) setTimeout(() => q(el, '[name=price]').focus(), 120);
@@ -192,7 +192,7 @@ export function priceForm(o) {
         const rec = Object.assign({}, p || {}, {
           typeId: M.typeId(), price, from: q(el, '[name=from]').value, to: q(el, '[name=to]').value || null,
         });
-        if (isFill) rec.factoryId = (p && p.factoryId) || '';
+        if (isFill) rec.factoryId = (p && p.factoryId) || o.factoryId || '';
         else {
           const pne = q(el, '[name=priceNoEmpty]');
           rec.priceNoEmpty = pne ? moneyVal(pne) || null : null;
@@ -202,7 +202,7 @@ export function priceForm(o) {
         }
         if (!rec.to) delete rec.to;
         if (!p) rec.id = store.stampNew({}).id;
-        const res = await M.savePeriod(table, rec, `${isFill ? 'سعر تعبئة' : 'سعر القنينة'} ${fmtMoney(price)} من ${fmtDay(rec.from)}`);
+        const res = await M.savePeriod(table, rec, `${isFill ? 'سعر تعبئة' + (rec.factoryId ? ' ' + M.facName(rec.factoryId) : '') : 'سعر القنينة'} ${fmtMoney(price)} من ${fmtDay(rec.from)}`);
         if (res.error) {
           q(el, '[data-err]').innerHTML = `<div class="note bad">${icon('alert')}<span>${esc(res.error)}</span></div>`;
           haptic('error');
@@ -211,6 +211,183 @@ export function priceForm(o) {
         sheet.close('done');
         sfx.play('success');
         toast('حُفظ السعر', { kind: 'ok', undo: () => store.undo(res.undo) });
+      });
+    },
+  });
+}
+
+/* ---------------- المعمل (10.5) ---------------- */
+// o = { id?, after(rec) }
+export function factoryForm(o) {
+  o = o || {};
+  const f = o.id ? store.get('factories', o.id) : null;
+  const v = (k) => esc(f && f[k] != null ? f[k] : '');
+  const body =
+    `<div class="field"><label>اسم المعمل *</label><input class="input" name="name" value="${v('name')}" placeholder="مثلًا: معمل الرشيد" autocomplete="off"></div>` +
+    `<div class="field"><label>الهاتف</label><input class="input ltr-in" name="phone" type="tel" inputmode="tel" value="${v('phone')}" placeholder="07xx xxx xxxx" autocomplete="off"></div>` +
+    `<div class="field"><label>المكان</label><input class="input" name="place" value="${v('place')}" placeholder="اختياري" autocomplete="off"></div>` +
+    `<div class="field"><label>الحصة الشهرية (عدد القناني، اختياري)</label>${stepper('quota', (f && f.quota) || 0, { min: 0, max: 99999, small: true })}</div>` +
+    `<div class="field"><label>نبّهني إذا صار علينا للمعمل أكثر من</label><input class="input money" name="debtAlert" data-money inputmode="numeric" autocomplete="off" value="${f && f.debtAlert ? f.debtAlert : ''}" placeholder="بلا تنبيه"></div>` +
+    `<div class="field"><label>ملاحظة</label><input class="input" name="note" value="${v('note')}" autocomplete="off"></div>`;
+  const foot = `<div class="btn-row"><button class="btn primary big" data-save>${icon('check')}${f ? 'حفظ' : 'إضافة المعمل'}</button>` +
+    (f ? `<button class="btn big danger-t" data-del>${icon('trash')}حذف</button>` : '') + '</div>';
+  return openSheet({
+    title: f ? 'تعديل المعمل' : 'معمل جديد', body, foot,
+    onOpen(el, sheet) {
+      hydrateMoney(el);
+      if (!f) setTimeout(() => q(el, '[name=name]').focus(), 120);
+      el.addEventListener('click', async (e) => {
+        if (e.target.closest('[data-del]')) {
+          const ok = await confirmBox({ title: 'حذف المعمل؟', text: 'حركاته تخرج من الحساب حتى تسترجعه من سلة المحذوفات. يمكنك التراجع.', ok: 'حذف', danger: true });
+          if (!ok) return;
+          const res = await M.deleteFactory(f.id);
+          sheet.close('done');
+          toast('حُذف المعمل', { undo: () => store.undo(res.undo) });
+          if (o.after) o.after(null);
+          return;
+        }
+        if (!e.target.closest('[data-save]')) return;
+        const val = (n) => q(el, `[name=${n}]`).value.trim();
+        const name = val('name');
+        if (!name) return fail('اكتب اسم المعمل');
+        const rec = Object.assign(f ? { id: f.id } : {}, {
+          name, phone: toLatin(val('phone')).replace(/[^\d+]/g, ''), place: val('place'), note: val('note'),
+          quota: +val('quota') || null, debtAlert: moneyVal(q(el, '[name=debtAlert]')) || null,
+        });
+        const res = await M.saveFactory(rec);
+        sheet.close('done');
+        sfx.play('success');
+        toast(f ? 'حُفظ المعمل' : 'أُضيف المعمل', { kind: 'ok', undo: () => store.undo(res.undo) });
+        if (o.after) o.after(res.rec);
+      });
+    },
+  });
+}
+
+/* ---------------- طلبية مخطّطة (11.3) ---------------- */
+// o = { id?, factoryId? }
+export function orderForm(o) {
+  o = o || {};
+  const od = o.id ? store.get('orders', o.id) : null;
+  const facs = M.factories();
+  const st = { factoryId: od ? od.factoryId : (o.factoryId || M.lastFactoryId() || (facs[0] && facs[0].id) || '') };
+  const tomorrow = dayKey(now() + 86400000);
+  const body =
+    `<div class="field"><label>المعمل</label><div class="chips wrap" data-facs>${facs.map((f) => `<button type="button" class="chip" data-fid="${f.id}">${esc(f.name)}</button>`).join('')}</div>` +
+    (facs.length ? '' : '<p class="faint">أضف معملًا أولًا.</p>') + '</div>' +
+    `<div class="field"><label>كم قنينة سآخذ</label>${stepper('qty', od ? od.qty : 40, { min: 1, max: 99999 })}${quickNums('qty', [20, 40, 50, 100, 200], od ? od.qty : 40)}</div>` +
+    `<div class="field"><label>يوم الاستلام (اختياري)</label><input class="input" type="date" name="due" value="${od ? (od.dueDate || '') : tomorrow}"></div>` +
+    `<div class="field"><label>ملاحظة</label><input class="input" name="note" value="${esc(od ? od.note || '' : '')}" autocomplete="off"></div>` +
+    (od ? `<button type="button" class="chip${od.cancelled ? ' on' : ''}" data-cancel>${icon('x', 's')}${od.cancelled ? 'ملغاة (اضغط لإعادتها)' : 'إلغاء الطلبية'}</button>` +
+      ` <button type="button" class="chip${od.closed ? ' on' : ''}" data-close>${icon('check', 's')}${od.closed ? 'مُغلقة (اضغط لفتحها)' : 'إغلاقها رغم النقص'}</button>` : '');
+  const foot = `<div class="btn-row"><button class="btn primary big" data-save>${icon('check')}حفظ</button>` +
+    (od ? `<button class="btn big danger-t" data-del>${icon('trash')}حذف</button>` : '') + '</div>';
+  return openSheet({
+    title: od ? 'تعديل الطلبية' : 'طلبية جديدة — ماذا سآخذ', body, foot,
+    onOpen(el, sheet) {
+      const refresh = () => Array.prototype.forEach.call(el.querySelectorAll('[data-fid]'), (b) => b.classList.toggle('on', b.getAttribute('data-fid') === st.factoryId));
+      refresh();
+      const flags = { cancelled: od ? !!od.cancelled : false, closed: od ? !!od.closed : false };
+      el.addEventListener('click', async (e) => {
+        const t = e.target.closest('[data-fid],[data-save],[data-del],[data-cancel],[data-close]');
+        if (!t) return;
+        if (t.hasAttribute('data-fid')) { st.factoryId = t.getAttribute('data-fid'); refresh(); return; }
+        if (t.hasAttribute('data-cancel')) { flags.cancelled = !flags.cancelled; t.classList.toggle('on', flags.cancelled); return; }
+        if (t.hasAttribute('data-close')) { flags.closed = !flags.closed; t.classList.toggle('on', flags.closed); return; }
+        if (t.hasAttribute('data-del')) {
+          const res = await M.deleteOrder(od.id);
+          sheet.close('done');
+          toast('حُذفت الطلبية', { undo: () => store.undo(res.undo) });
+          return;
+        }
+        if (!st.factoryId) return fail('اختر المعمل');
+        const qty = +q(el, 'input[name=qty]').value;
+        if (!qty) return fail('اكتب العدد');
+        const rec = Object.assign(od ? { id: od.id } : {}, {
+          factoryId: st.factoryId, qty, dueDate: q(el, '[name=due]').value || null, note: q(el, '[name=note]').value.trim(),
+          cancelled: flags.cancelled, closed: flags.closed,
+        });
+        const res = await M.saveOrder(rec);
+        sheet.close('done');
+        sfx.play('success');
+        toast(od ? 'حُفظت الطلبية' : `طلبية ${qty} من ${M.facName(st.factoryId)}`, { kind: 'ok', undo: () => store.undo(res.undo) });
+      });
+    },
+  });
+}
+
+/* ---------------- ملاحظة / تذكير (10.10) ---------------- */
+const pad2 = (n) => (n < 10 ? '0' : '') + n;
+function localInput(ms) {
+  const d = new Date(ms);
+  return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}T${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
+}
+function parseLocal(v) {
+  const m = /^(\d{4})-(\d\d)-(\d\d)T(\d\d):(\d\d)/.exec(v || '');
+  return m ? new Date(+m[1], +m[2] - 1, +m[3], +m[4], +m[5]).getTime() : null;
+}
+/** اقتراحات وقت التذكير: اليوم مساءً، غدًا 9 صباحًا، الخميس القادم 9 صباحًا… */
+function whenChips() {
+  const d = new Date(now());
+  const at = (days, h) => { const x = new Date(d.getFullYear(), d.getMonth(), d.getDate() + days, h, 0); return x.getTime(); };
+  const out = [];
+  if (d.getHours() < 18) out.push(['اليوم 6 مساءً', at(0, 18)]);
+  out.push(['غدًا 9 صباحًا', at(1, 9)]);
+  const nextDow = (dow) => { let k = (dow - d.getDay() + 7) % 7; if (k <= 1) k += 7; return k; };
+  out.push(['الخميس 9 صباحًا', at(nextDow(4), 9)]);
+  out.push(['السبت 9 صباحًا', at(nextDow(6), 9)]);
+  out.push(['بعد أسبوع', at(7, 9)]);
+  return out;
+}
+// o = { id?, customerId?, factoryId?, text? }
+export function noteForm(o) {
+  o = o || {};
+  const n = o.id ? store.get('notes', o.id) : null;
+  const st = {
+    customerId: n ? n.customerId || '' : (o.customerId || ''), factoryId: n ? n.factoryId || '' : (o.factoryId || ''),
+    remindAt: n ? n.remindAt || null : null,
+  };
+  const who = st.customerId ? M.custName(st.customerId) : (st.factoryId ? M.facName(st.factoryId) : '');
+  const sugg = st.customerId && !n ? `${M.custName(st.customerId).split(' ')[0]} يسدد ` : '';
+  const body =
+    (who ? `<div class="note info" style="margin-bottom:12px">${icon(st.customerId ? 'user' : 'factory')}<span>مرتبطة بـ <b>${esc(who)}</b></span></div>` : '') +
+    `<div class="field"><label>الملاحظة</label><textarea class="input" name="text" rows="3" placeholder="مثلًا: كريم يسدد الخميس">${esc(n ? n.text : (o.text || sugg))}</textarea></div>` +
+    `<div class="field"><label>${icon('bell', 's')} تذكير (إشعار في وقته)</label><div class="chips wrap" data-whens>` +
+    `<button type="button" class="chip" data-when="0">بلا تذكير</button>` +
+    whenChips().map(([l, t]) => `<button type="button" class="chip" data-when="${t}">${esc(l)}</button>`).join('') + '</div>' +
+    `<input class="input" type="datetime-local" name="at" value="${st.remindAt ? localInput(st.remindAt) : ''}" style="margin-top:8px"></div>`;
+  const foot = `<div class="btn-row"><button class="btn primary big" data-save>${icon('check')}حفظ</button>` +
+    (n ? `<button class="btn big danger-t" data-del>${icon('trash')}حذف</button>` : '') + '</div>';
+  return openSheet({
+    title: n ? 'تعديل الملاحظة' : (st.customerId ? 'ملاحظة / تذكير' : 'ملاحظة جديدة'), body, foot,
+    onOpen(el, sheet) {
+      const at = q(el, '[name=at]');
+      const refresh = () => Array.prototype.forEach.call(el.querySelectorAll('[data-when]'), (b) => {
+        const v = +b.getAttribute('data-when');
+        b.classList.toggle('on', v ? v === st.remindAt : !st.remindAt);
+      });
+      refresh();
+      const ta = q(el, '[name=text]');
+      if (!n) setTimeout(() => { ta.focus(); ta.setSelectionRange(ta.value.length, ta.value.length); }, 120);
+      at.addEventListener('change', () => { st.remindAt = parseLocal(at.value); refresh(); });
+      el.addEventListener('click', async (e) => {
+        const w = e.target.closest('[data-when]');
+        if (w) { st.remindAt = +w.getAttribute('data-when') || null; at.value = st.remindAt ? localInput(st.remindAt) : ''; refresh(); haptic('light'); return; }
+        if (e.target.closest('[data-del]')) {
+          const res = await M.deleteNote(n.id);
+          sheet.close('done');
+          toast('حُذفت الملاحظة', { undo: () => store.undo(res.undo) });
+          return;
+        }
+        if (!e.target.closest('[data-save]')) return;
+        const text = ta.value.trim();
+        if (!text) return fail('اكتب الملاحظة');
+        const rec = Object.assign(n ? { id: n.id } : {}, { text, customerId: st.customerId || null, factoryId: st.factoryId || null, remindAt: st.remindAt || null });
+        if (n && n.remindAt !== rec.remindAt) rec.notifiedAt = 0;
+        const res = await M.saveNote(rec);
+        sheet.close('done');
+        sfx.play('success');
+        toast(rec.remindAt ? `سيذكّرك ${whenDay(rec.remindAt)} ${fmtTime(rec.remindAt)}` : 'حُفظت الملاحظة', { kind: 'ok', undo: () => store.undo(res.undo) });
       });
     },
   });

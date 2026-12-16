@@ -28,14 +28,14 @@ rm -f "$RES"/drawable*/splash.png
 cp -R "$ROOT/branding/android/res/." "$RES/"
 cp -R "$ROOT/native/res/." "$RES/"
 
-# أصوات الإشعارات (المرحلة 2): www/sounds/notify.wav ← res/raw/gas_notify.wav
+# صوت قناة الإشعارات: www/sounds/notify.wav ← res/raw/gas_notify.wav
 if [ -f "$ROOT/www/sounds/notify.wav" ]; then
   mkdir -p "$RES/raw"
   cp "$ROOT/www/sounds/notify.wav" "$RES/raw/gas_notify.wav"
 fi
 
 # 3) AndroidManifest: الأذونات + adjustResize
-PERMS="INTERNET VIBRATE" PKG="$APP_ID" node - "$APP/src/main/AndroidManifest.xml" <<'NODE'
+PERMS="INTERNET VIBRATE POST_NOTIFICATIONS RECEIVE_BOOT_COMPLETED WAKE_LOCK SCHEDULE_EXACT_ALARM USE_EXACT_ALARM REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" PKG="$APP_ID" node - "$APP/src/main/AndroidManifest.xml" <<'NODE'
 const fs = require('fs');
 const f = process.argv[2];
 let x = fs.readFileSync(f, 'utf8');

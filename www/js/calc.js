@@ -28,7 +28,7 @@ export function effect(m) {
     case 'fac_debt': x.FB = a; break;
     case 'purchase': x.F = n; x.E = e; x.CASH = -paid; if (m.factoryId) x.FB = a - paid; break;
     case 'adjust': x.F = n; x.E = e; break; // موقّعة: الفرق بين الجرد والمحسوب
-    case 'damage': x.F = -n; x.E = -e; break;
+    case 'damage': if (m.fromAF) x.AF = -(n + e); else { x.F = -n; x.E = -e; } break; // fromAF: رفضها المعمل (تالفة عنده)
     case 'expense': case 'cash_out': x.CASH = -a; break;
     case 'cash_in': x.CASH = a; break;
     default: break;
@@ -82,7 +82,11 @@ export function compute(data, opts) {
       lots: [], head: 0, cr: 0, saleDays: [], saleQtys: [],
     };
   });
-  (data.factories || []).forEach((f) => { fac[f.id] = { id: f.id, FB: 0, AF: 0, sent: 0, recv: 0, lastAt: 0 }; });
+  (data.factories || []).forEach((f) => {
+    fac[f.id] = { id: f.id, FB: 0, AF: 0, sent: 0, recv: 0, swapped: 0, rejected: 0, paid: 0, lastAt: 0, recvMonth: 0, quota: i(f.quota) };
+  });
+  const ord = {};
+  (data.orders || []).forEach((o) => { if (!o.deleted) ord[o.id] = { id: o.id, qty: i(o.qty), received: 0 }; });
 
   const moves = (data.movements || []).filter((m) => !m.deleted).sort(byTime);
   const tot = { F: 0, E: 0, AF: 0, H: 0, CASH: 0, AFfree: 0, fbFree: 0 };
@@ -140,8 +144,14 @@ export function compute(data, opts) {
     if (m.factoryId) {
       const f = fac[m.factoryId];
       f.FB += x.FB; f.AF += x.AF;
-      if (m.kind === 'fac_send') f.sent += i(m.empty);
+      if (m.kind === 'fac_send' && !m.opening) f.sent += i(m.empty);
       if (m.kind === 'fac_recv') f.recv += i(m.full);
+      if (m.kind === 'fac_swap') f.swapped += i(m.full);
+      if (m.kind === 'damage' && m.fromAF) f.rejected += i(m.full) + i(m.empty);
+      if (m.kind === 'fac_pay') f.paid += i(m.amount);
+      else if (m.kind === 'fac_recv' || m.kind === 'fac_swap') f.paid += i(m.paid);
+      if ((m.kind === 'fac_recv' || m.kind === 'fac_swap') && m.at >= monthStart) f.recvMonth += i(m.full);
+      if (m.orderId && ord[m.orderId] && (m.kind === 'fac_recv' || m.kind === 'fac_swap')) ord[m.orderId].received += i(m.full);
       if (m.at > f.lastAt) f.lastAt = m.at;
       after[m.id] = { FB: f.FB, AF: f.AF };
     } else {
@@ -175,6 +185,8 @@ export function compute(data, opts) {
     list.push(c);
   });
 
+  Object.keys(ord).forEach((id) => { const o = ord[id]; o.left = Math.max(0, o.qty - o.received); });
+
   let facDebt = 0, facCredit = 0;
   const negAF = [];
   Object.keys(fac).forEach((id) => {
@@ -207,7 +219,7 @@ export function compute(data, opts) {
     debtTotal, debtors, creditTotal, creditors, heldCount, late,
     facDebt, facCredit,
     net: debtTotal - creditTotal - facDebt + facCredit + cash,
-    cust, fac, list, days, today, after, issues, orphans,
+    cust, fac, ord, list, days, today, after, issues, orphans,
     moves: live, // الحركات المحسوبة مرتبة زمنيًا
   };
 }
@@ -374,4 +386,78 @@ export function sumDays(days, fromDay, toDay) {
     Object.keys(t).forEach((f) => { t[f] += d[f] || 0; });
   });
   return t;
+}
+
+/* ---------------- التقارير (10.8) ---------------- */
+function lowerBound(moves, at) {
+  let lo = 0, hi = moves.length;
+  while (lo < hi) { const mid = (lo + hi) >> 1; if (moves[mid].at < at) lo = mid + 1; else hi = mid; }
+  return lo;
+}
+function dayStartOf(dk) {
+  const p = dk.split('-').map(Number);
+  return new Date(p[0], p[1] - 1, p[2]).getTime();
+}
+/** أيام الفترة [from..to] بمفاتيح YYYY-MM-DD */
+export function daysIn(from, to) {
+  const out = [];
+  let t = dayStartOf(from);
+  const end = dayStartOf(to);
+  let guard = 0;
+  while (t <= end && guard++ < 1000) {
+    out.push(dayKey(t));
+    const d = new Date(t); d.setDate(d.getDate() + 1); t = d.getTime();
+  }
+  return out;
+}
+/** الفترة السابقة بنفس الطول (للمقارنة) */
+export function prevRange(from, to) {
+  const n = daysIn(from, to).length;
+  const end = dayBefore(from);
+  const s = new Date(dayStartOf(end)); s.setDate(s.getDate() - (n - 1));
+  return { from: dayKey(s.getTime()), to: end };
+}
+/** نسبة التغير بين رقمين (null إن لم يكن هناك أساس للمقارنة) */
+export function pctChange(cur, prev) {
+  if (!prev) return null;
+  return Math.round(((cur - prev) / Math.abs(prev)) * 100);
+}
+
+/**
+ * تقرير فترة من الحركات المحسوبة (x.moves مرتبة زمنيًا) واليوميات.
+ * o = { regionOf: (customerId) => regionId|'' , walkInId }
+ * ← { t (مجموع اليوميات), realized, series[{day, sold, sales, profit}], byCust[{id, qty, amount}], byRegion{rid:{qty,amount}}, byCat{cat: amount}, expenses[] }
+ */
+export function report(x, from, to, o) {
+  o = o || {};
+  const t = sumDays(x.days, from, to);
+  const series = daysIn(from, to).map((dk) => {
+    const d = x.days[dk];
+    return { day: dk, sold: d ? d.sold : 0, sales: d ? d.sales : 0, profit: d ? d.profit : 0, cashIn: d ? d.cashIn : 0 };
+  });
+  const start = dayStartOf(from);
+  const endD = new Date(dayStartOf(to)); endD.setDate(endD.getDate() + 1);
+  const end = endD.getTime();
+  const cu = {}, rg = {}, cat = {};
+  const expenses = [];
+  for (let k = lowerBound(x.moves, start); k < x.moves.length; k++) {
+    const m = x.moves[k];
+    if (m.at >= end) break;
+    if (m.opening) continue;
+    if (isSale(m.kind) && m.customerId) {
+      const c = cu[m.customerId] || (cu[m.customerId] = { id: m.customerId, qty: 0, amount: 0 });
+      c.qty += i(m.full); c.amount += i(m.amount) - i(m.discount);
+      const r = (o.regionOf && o.regionOf(m.customerId)) || '';
+      const g = rg[r] || (rg[r] = { qty: 0, amount: 0 });
+      g.qty += i(m.full); g.amount += i(m.amount) - i(m.discount);
+    } else if (m.kind === 'expense') {
+      const ck = m.category || 'أخرى';
+      cat[ck] = (cat[ck] || 0) + i(m.amount);
+      expenses.push(m);
+    }
+  }
+  const byCust = Object.keys(cu).map((k) => cu[k]).filter((c) => c.id !== o.walkInId).sort((a, b) => b.qty - a.qty || b.amount - a.amount);
+  // الربح المحقّق: ربح الورق مطروحًا منه الدين الجديد غير المحصّل ومضافًا إليه ما سُدّد من ديون سابقة
+  const realized = t.profit - t.newDebt + t.payments;
+  return { from, to, t, realized, series, byCust, byRegion: rg, byCat: cat, expenses };
 }

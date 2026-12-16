@@ -68,7 +68,7 @@ test('fmtNum / fmtMoney — فواصل وأرقام لاتينية', () => {
   assert.equal(fmtNum(999), '999');
   assert.equal(fmtNum(1000), '1,000');
   assert.equal(fmtNum(1234567), '1,234,567');
-  assert.equal(fmtNum(-25000), '-25,000');
+  assert.equal(fmtNum(-25000), '\u200e-25,000');
   assert.equal(fmtMoney(25000), '25,000 د.ع');
 });
 

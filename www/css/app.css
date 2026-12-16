@@ -596,9 +596,9 @@ html.locked #view, html.locked #tabs { visibility: hidden; }
 .held > span { flex: 1; }
 .held .btn { min-height: 40px; padding: 4px 12px; font-size: .9rem; }
 .acts4 { display: grid; grid-template-columns: repeat(4, 1fr); grid-gap: 8px; gap: 8px; margin-top: 12px; }
-.acts2 { display: flex; margin-top: 8px; }
-.acts2 > .btn { flex: 1; min-height: 42px; font-size: .88rem; }
-.acts2 > .btn + .btn { margin-right: 8px; }
+.acts2 { display: grid; grid-template-columns: 1fr 1fr 1fr; grid-gap: 8px; gap: 8px; margin-top: 8px; }
+.acts2.two { grid-template-columns: 1fr 1fr; }
+.acts2 > .btn { min-height: 42px; font-size: .88rem; padding: 6px 8px; }
 .stats { display: grid; grid-template-columns: 1fr 1fr 1fr; grid-gap: 8px; gap: 8px; }
 .stats > div { background: var(--surface); border-radius: 14px; box-shadow: var(--shadow); padding: 10px; text-align: center; }
 .stats b { display: block; font-size: 1.1rem; font-weight: 800; font-variant-numeric: tabular-nums; }
@@ -677,3 +677,97 @@ html.bare #top { right: 0; }
 /* التوست فوق الشيت المفتوح لا يغطي زر التأكيد: يظهر في الأعلى */
 html.sheet-open #toasts { bottom: auto; top: calc(var(--safe-t) + 10px); }
 .rc-t { flex: 1; min-width: 0; }
+
+/* ================= المرحلة 2 ================= */
+/* شارة الجرس */
+.topbar .tb-btn { position: relative; }
+.tb-badge {
+  position: absolute; top: 6px; left: 6px; min-width: 18px; height: 18px; border-radius: 9px; padding: 0 4px;
+  background: #f59e0b; color: #1f2937; font-size: .7rem; font-weight: 800; display: flex; align-items: center; justify-content: center;
+}
+/* ملخص بثلاث خانات */
+.sum-card { display: flex; padding: 12px 6px; }
+.sum-card > div { flex: 1; text-align: center; }
+.sum-card > div + div { border-right: 1px solid var(--line); }
+.sum-card b { display: block; font-size: 1.25rem; font-weight: 800; font-variant-numeric: tabular-nums; }
+.sum-card b small { font-size: .8rem; color: var(--ink3); font-weight: 700; }
+.sum-card span { font-size: .78rem; color: var(--ink2); }
+/* شريط تقدّم */
+.pbar { height: 6px; border-radius: 3px; background: var(--surface3); overflow: hidden; margin-top: 8px; }
+.pbar.big { height: 10px; border-radius: 5px; }
+.pbar > i { display: block; height: 100%; background: var(--green); border-radius: 3px; }
+/* الطلبيات */
+.ord-row { padding: 12px 14px; }
+.ord-row + .ord-row { border-top: 1px solid var(--line); }
+.ord-row:active { background: var(--surface2); }
+.ord-row.dim { opacity: .6; }
+.or-h { display: flex; align-items: center; justify-content: space-between; }
+.or-s { font-size: .82rem; color: var(--ink2); margin-top: 2px; }
+.tag { font-size: .72rem; font-weight: 800; padding: 2px 8px; border-radius: 8px; background: var(--gray-bg); color: var(--gray); }
+.tag.planned { background: var(--blue-bg); color: var(--blue); }
+.tag.partial { background: var(--amber-bg); color: var(--amber); }
+.tag.done { background: var(--green-bg); color: var(--green); }
+/* الملاحظات */
+.note-row { display: flex; align-items: center; min-height: 60px; padding: 8px 12px; }
+.note-row + .note-row { border-top: 1px solid var(--line); }
+.note-row .nt { flex: 1; min-width: 0; padding: 4px 0; }
+.note-row .nt b { display: block; font-weight: 700; line-height: 1.45; }
+.note-row .nt > span { display: block; font-size: .8rem; color: var(--ink2); }
+.note-row .nt .ic { width: 15px; height: 15px; vertical-align: -2px; margin-left: 2px; }
+.note-row.done .nt b { text-decoration: line-through; color: var(--ink3); }
+.nchk {
+  width: 34px; height: 34px; border-radius: 17px; border: 2px solid var(--line); margin-left: 12px; flex-shrink: 0;
+  display: flex; align-items: center; justify-content: center; color: transparent;
+}
+.nchk.on { background: var(--green); border-color: var(--green); color: #fff; }
+.nchk .ic { width: 20px; height: 20px; }
+.cnt { display: inline-block; min-width: 20px; padding: 0 5px; border-radius: 10px; background: var(--surface3); font-size: .72rem; margin-right: 4px; }
+.cnt.red { background: var(--red); color: #fff; }
+/* التقارير */
+.per-nav { display: flex; align-items: center; justify-content: space-between; margin: 10px 0; }
+.per-nav b { font-size: 1.02rem; text-align: center; flex: 1; }
+.per-nav .icon-btn[disabled] { opacity: .3; }
+.rep-hero { margin-top: 0; }
+.rep-hero .val small { font-size: .8rem; margin-right: 4px; opacity: .85; }
+.pct { display: inline-block; font-size: .72rem; font-weight: 800; padding: 1px 6px; border-radius: 8px; background: rgba(255, 255, 255, .2); direction: ltr; }
+.card .pct, .pc .pct, .kv .pct { background: var(--surface2); }
+.pct.up { color: #bbf7d0; }
+.pct.down { color: #fecaca; }
+.card .pct.up, .pc .pct.up { color: var(--green); }
+.card .pct.down, .pc .pct.down { color: var(--red); }
+.cmp { font-size: .8rem; margin: 6px 6px 0; }
+.bars { display: flex; align-items: flex-end; height: 120px; direction: ltr; }
+.bars > i { flex: 1; margin: 0 1px; background: var(--g-400); border-radius: 3px 3px 0 0; min-height: 1px; }
+.bars > i.now { background: var(--primary); }
+.bars-l { display: flex; justify-content: space-between; font-size: .72rem; color: var(--ink3); margin-top: 6px; direction: ltr; }
+.rk { display: flex; align-items: center; min-height: 54px; padding: 8px 14px; }
+.rk + .rk { border-top: 1px solid var(--line); }
+.rk:active { background: var(--surface2); }
+.rk .rn { width: 26px; height: 26px; border-radius: 13px; background: var(--surface2); font-size: .78rem; font-weight: 800; display: flex; align-items: center; justify-content: center; margin-left: 10px; flex-shrink: 0; color: var(--ink2); }
+.rk .rt { flex: 1; min-width: 0; }
+.rk .rt b { display: block; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.rk .rt > span { display: block; font-size: .78rem; color: var(--ink2); }
+.rk .rv { font-weight: 800; font-variant-numeric: tabular-nums; margin-right: 8px; white-space: nowrap; }
+.cbar { display: block; height: 6px; border-radius: 3px; background: var(--surface3); margin-top: 6px; overflow: hidden; }
+.cbar > i { display: block; height: 100%; background: var(--red); border-radius: 3px; }
+/* الجولة */
+.rt-row { display: flex; align-items: center; min-height: 64px; padding: 8px 12px; }
+.rt-row + .rt-row { border-top: 1px solid var(--line); }
+.rt-row .ct { flex: 1; min-width: 0; padding: 0 0 0 8px; }
+.rt-row .ct b { display: block; font-weight: 800; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.rt-row .ct > span { display: block; font-size: .78rem; color: var(--ink2); line-height: 1.45; }
+.rt-row .av { margin-left: 10px; }
+.rt-row.done .ct b { color: var(--ink2); }
+.btn.sm { min-height: 40px; padding: 4px 12px; font-size: .88rem; border-radius: 12px; }
+.btn.sm .ic { margin-left: 4px; width: 18px; height: 18px; }
+/* مفتاح تشغيل */
+.sw { width: 46px; height: 28px; border-radius: 14px; background: var(--surface3); position: relative; flex-shrink: 0; margin-right: 10px; -webkit-transition: background .15s; transition: background .15s; }
+.sw > i { position: absolute; top: 3px; right: 3px; width: 22px; height: 22px; border-radius: 11px; background: #fff; box-shadow: 0 1px 3px rgba(0, 0, 0, .3); -webkit-transition: right .15s; transition: right .15s; }
+.sw.on { background: var(--green); }
+.sw.on > i { right: 21px; }
+/* بطاقة إرشاد البطارية */
+.guide { margin-top: 12px; }
+.guide p { font-size: .88rem; color: var(--ink2); margin: 6px 0 10px; line-height: 1.6; }
+.btn-col > .btn { display: flex; width: 100%; justify-content: flex-start; font-size: .92rem; }
+.btn-col > .btn + .btn { margin-top: 8px; }
+textarea.input { min-height: 84px; padding-top: 10px; line-height: 1.6; resize: vertical; }

@@ -8,5 +8,11 @@
     "captureInput": false,
     "webContentsDebuggingEnabled": false
   },
-  "plugins": {}
+  "plugins": {
+    "LocalNotifications": {
+      "smallIcon": "ic_stat_gas",
+      "iconColor": "#059669",
+      "sound": "gas_notify.wav"
+    }
+  }
 }

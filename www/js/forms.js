@@ -6,9 +6,11 @@ import { haptic, sfx } from './fx.js';
 import * as store from './store.js';
 import * as M from './model.js';
 import { recSheet } from './rec.js';
-import { saleSheet, moneySheet, emptySheet, facSheet, expenseSheet, stockSheet, detailSheet, todaySheet, checkSheet, alertsSheet } from './sheets.js';
-import { customerForm, confirmDeleteCustomer, regionForm, moveRegion, priceForm } from './editors.js';
+import { saleSheet, moneySheet, emptySheet, facSheet, expenseSheet, stockSheet, detailSheet, checkSheet, alertsSheet } from './sheets.js';
+import { customerForm, confirmDeleteCustomer, regionForm, moveRegion, priceForm, factoryForm, orderForm, noteForm } from './editors.js';
 import { CUST_SORTS, LIVE } from './views.js';
+import { reportCsv } from './views2.js';
+import * as N from './notify.js';
 import * as BK from './backup.js';
 
 /* ---------------- قائمة خيارات صغيرة ---------------- */
@@ -56,7 +58,12 @@ export const actions = {
   'stock-purchase'() { stockSheet({ kind: 'purchase' }); },
   'stock-damage'() { stockSheet({ kind: 'damage' }); },
   mv(el) { detailSheet(el.getAttribute('data-id')); },
-  today() { todaySheet(); },
+  today(el, ctx) {
+    const st = ctx.state('reports', { tab: 'day', off: 0, from: '', to: '' });
+    st.tab = 'day'; st.off = 0;
+    ctx.go('#/reports');
+  },
+  'go-route'(el, ctx) { ctx.go('#/route'); },
   check() { checkSheet(); },
   'alerts-set'() { alertsSheet(); },
 
@@ -128,6 +135,85 @@ export const actions = {
       { icon: 'trash', c: 'c-red', cls: 't-red', label: 'حذف الزبون', sub: 'يمكن التراجع أو الاسترجاع من السلة', fn() { confirmDeleteCustomer(id, () => ctx.go('#/customers')); } },
     ]);
   },
+
+  /* ---- المعامل (المرحلة 2) ---- */
+  'fac-new'(el, ctx) { factoryForm({ after(f) { if (f) ctx.go('#/factory/' + f.id); } }); },
+  'fac-swap'(el) { facSheet({ kind: 'fac_swap', factoryId: el && el.getAttribute('data-fid') }); },
+  'fac-pay'(el) { facSheet({ kind: 'fac_pay', factoryId: el && el.getAttribute('data-fid') }); },
+  'fac-debt'(el) { facSheet({ kind: 'fac_debt', factoryId: el && el.getAttribute('data-fid') }); },
+  'fill-price'(el) { priceForm({ table: 'fillPrices', factoryId: el.getAttribute('data-fid') }); },
+  'fac-tl-more'(el, ctx) { ctx.state('fac:' + el.getAttribute('data-id')).limit += 60; ctx.schedule(); },
+  'fac-menu'(el, ctx) {
+    const id = el.getAttribute('data-id');
+    const f = M.fac(id);
+    if (!f) return;
+    menuSheet(f.name, [
+      { icon: 'edit', c: 'c-blue', label: 'تعديل المعمل', sub: 'الاسم، الهاتف، الحصة، حد التنبيه', fn() { factoryForm({ id, after(r) { if (!r) ctx.go('#/factories'); } }); } },
+      { icon: 'notes', c: 'c-blue', label: 'ملاحظة / تذكير', fn() { noteForm({ factoryId: id }); } },
+      { icon: 'trash', c: 'c-red', cls: 't-red', label: 'حذف المعمل', sub: 'يمكن التراجع أو الاسترجاع من السلة', async fn() {
+        const ok = await confirmBox({ title: 'حذف المعمل؟', text: 'حركاته تخرج من الحساب حتى تسترجعه. يمكنك التراجع.', ok: 'حذف', danger: true });
+        if (!ok) return;
+        const r = await M.deleteFactory(id);
+        ctx.go('#/factories');
+        toast('حُذف المعمل', { undo: () => store.undo(r.undo) });
+      } },
+    ]);
+  },
+  'order-new'(el) { orderForm({ factoryId: el && el.getAttribute('data-fid') }); },
+  'order-edit'(el) { orderForm({ id: el.getAttribute('data-id') }); },
+
+  /* ---- الملاحظات والتذكيرات ---- */
+  'note-new'(el) { noteForm({ customerId: el && el.getAttribute('data-cid'), factoryId: el && el.getAttribute('data-fid') }); },
+  'note-edit'(el) { noteForm({ id: el.getAttribute('data-id') }); },
+  async 'note-done'(el) {
+    const id = el.getAttribute('data-id');
+    const n = store.get('notes', id);
+    if (!n) return;
+    const r = await M.setNoteDone(id, !n.done);
+    haptic('success');
+    if (!n.done) sfx.play('success');
+    toast(n.done ? 'أُعيد فتح الملاحظة' : 'تم ✓ — ' + n.text, { kind: 'ok', undo: () => store.undo(r.undo) });
+  },
+  'notes-tab'(el, ctx) { ctx.state('notes').tab = el.getAttribute('data-v'); ctx.schedule(); },
+
+  /* ---- التقارير والمصروفات ---- */
+  'rep-tab'(el, ctx) { const st = ctx.state('reports'); st.tab = el.getAttribute('data-v'); st.off = 0; ctx.schedule(); },
+  'rep-shift'(el, ctx) { const st = ctx.state('reports'); st.off = Math.min(0, st.off + +el.getAttribute('data-d')); haptic('light'); ctx.schedule(); },
+  async 'rep-csv'(el, ctx) {
+    const c = reportCsv(ctx.state('reports'));
+    const r = await BK.saveBytes(c.name, 'text/csv', new TextEncoder().encode(c.text));
+    if (r.ok) toast('صُدّر التقرير: ' + c.name, { kind: 'ok', ms: 3500 });
+  },
+  'exp-shift'(el, ctx) { const st = ctx.state('expenses', { off: 0 }); st.off = Math.min(0, st.off + +el.getAttribute('data-d')); haptic('light'); ctx.schedule(); },
+
+  /* ---- جولة اليوم ---- */
+  async 'route-region'(el) {
+    const id = el.getAttribute('data-id');
+    let sel = (store.getSettings().routeRegions || []).slice();
+    if (!id) sel = [];
+    else if (sel.indexOf(id) >= 0) sel = sel.filter((x) => x !== id);
+    else sel.push(id);
+    haptic('light');
+    await store.setSettings({ routeRegions: sel });
+  },
+  'route-more'(el, ctx) { ctx.state('route').limit += 80; ctx.schedule(); },
+  'route-need'(el, ctx) { const st = ctx.state('route'); st.onlyNeed = !st.onlyNeed; ctx.schedule(); },
+
+  /* ---- الإشعارات ---- */
+  async 'notif-toggle'(el) {
+    const k = el.getAttribute('data-k');
+    const cur = N.prefs();
+    const on = !cur[k];
+    if (on) await N.ensurePermission();
+    await N.setPref(k, on);
+    haptic('light');
+  },
+  async 'notif-perm'() { const ok = await N.ensurePermission(true); toast(ok ? 'الإشعارات مسموحة ✓' : 'لم يُسمح بالإشعارات — فعّلها من إعدادات الهاتف', { kind: ok ? 'ok' : 'err', ms: 4000 }); },
+  async 'notif-exact'() { await N.openExactSettings(); },
+  async 'notif-test'() { const r = await N.test(); toast(r, { icon: 'bell', ms: 4000 }); },
+  async 'notif-time'(el) { await N.pickTime(el.getAttribute('data-k')); },
+  'droid-settings'(el) { N.openSystem(el.getAttribute('data-k')); },
+  async 'battery-done'() { await store.setSettings({ batteryGuideDone: true }); },
 
   /* ---- المناطق والأسعار ---- */
   'region-new'() { regionForm({}); },
@@ -226,7 +312,7 @@ export const actions = {
 };
 
 /* ---------------- معاينة الاستعادة ---------------- */
-const TBL_L = [['customers', 'زبون'], ['movements', 'حركة'], ['regions', 'منطقة'], ['factories', 'معمل'], ['prices', 'فترة سعر']];
+const TBL_L = [['customers', 'زبون'], ['movements', 'حركة'], ['regions', 'منطقة'], ['factories', 'معمل'], ['prices', 'فترة سعر'], ['notes', 'ملاحظة'], ['orders', 'طلبية']];
 function restoreSheet(r, ctx, fname) {
   if (!r.ok) {
     haptic('error'); sfx.play('error');
@@ -367,6 +453,7 @@ export function bindForms(ctx) {
     if (b) {
       const parts = b.split('.');
       ctx.state(parts[0])[parts[1]] = t.value;
+      if (t.hasAttribute('data-render') && e.type === 'input' && t.type === 'date') { ctx.schedule(); return; }
       const sel = t.getAttribute('data-live');
       if (sel && LIVE[sel]) {
         if (!patchers[sel]) {

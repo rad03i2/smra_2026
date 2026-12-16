@@ -1,37 +1,36 @@
 // الشاشات: كل شاشة دالة ترجع { tab, title, back?, tools?, bare?, html }. لا مستمعات هنا (كل التفاعل عبر data-act / data-form / data-href).
 // الأرقام كلها مشتقة من الحركات عبر M.ix() (calc.js) — لا شيء مخزّن.
 import { icon, stepper } from './ui.js';
-import { esc, fmtNum, fmtMoney, amountWords, fmtDate, fmtDay, fmtTime, relDays, dayKey, now, countWord, DAY_FORMS } from './util.js';
+import { esc, fmtNum, fmtMoney, amountWords, fmtDate, fmtDay, fmtTime, relDays, whenDay, dayKey, now, countWord, DAY_FORMS } from './util.js';
 import * as store from './store.js';
 import * as M from './model.js';
 import { groupByDay } from './calc.js';
 import { kindOf, GROUPS, bottles, empties, saleTotal } from './kinds.js';
 import { avatar } from './sheets.js';
 
-const SOON = 'data-act="soon"';
 const DAY = 86400000;
 
 /* ---------------- أجزاء مشتركة ---------------- */
-function emptyState(ic, title, text, btn) {
+export function emptyState(ic, title, text, btn) {
   return `<div class="empty"><div class="ei">${icon(ic)}</div><h3>${esc(title)}</h3>` +
     (text ? `<p>${esc(text)}</p>` : '') + (btn || '') + '</div>';
 }
-function sectionHead(title, link) {
+export function sectionHead(title, link) {
   return `<div class="section-h"><h3>${esc(title)}</h3>${link || ''}</div>`;
 }
-function stat(ic, label, val, sub, attrs, extra) {
+export function stat(ic, label, val, sub, attrs, extra) {
   return `<div class="stat" ${attrs || ''}><div class="lbl">${icon(ic)}${esc(label)}</div>` +
     `<div class="val">${val}</div><div class="sub">${sub}</div>${extra || ''}</div>`;
 }
-function qaBtn(ic, label, color, act) {
+export function qaBtn(ic, label, color, act) {
   return `<button class="qa-btn" data-act="${act}"><span class="qi ${color}">${icon(ic)}</span>${esc(label)}</button>`;
 }
-const money = (n) => `${fmtNum(n)}<small>د.ع</small>`;
-function dayLabel(ms) {
+export const money = (n) => `${fmtNum(n)}<small>د.ع</small>`;
+export function dayLabel(ms) {
   const r = relDays(ms);
   return r === 'اليوم' || r === 'أمس' ? r : fmtDate(ms);
 }
-const custCount = (n) => countWord(n, ['زبون واحد', 'زبونان', 'زبائن', 'زبونًا']);
+export const custCount = (n) => countWord(n, ['زبون واحد', 'زبونان', 'زبائن', 'زبونًا']);
 
 /* ---------------- صف الحركة ---------------- */
 function mvDetail(m) {
@@ -55,7 +54,7 @@ function mvDetail(m) {
     default: break;
   }
   if (m.category) p.push(m.category);
-  if (m.note && !m.opening) p.push(m.note);
+  if (m.note && !m.opening && m.note !== m.category) p.push(m.note);
   if (m.opening) p.push('رصيد سابق');
   if (m.source === 'command') p.push('⚡');
   return p.join(' · ');
@@ -74,7 +73,7 @@ function mvMain(m) {
   }
 }
 // o = { who: false (إخفاء الاسم), bal: true (رصيد الزبون بعد الحركة) }
-function mvRow(m, o) {
+export function mvRow(m, o) {
   o = o || {};
   const k = kindOf(m.kind);
   const who = o.who === false ? '' : M.whoOf(m);
@@ -83,13 +82,14 @@ function mvRow(m, o) {
   if (o.bal) {
     const af = M.ix().after[m.id];
     if (af && af.B != null) sub = af.B > 0 ? `<span class="t-red">الرصيد ${fmtNum(af.B)}</span>` : (af.B < 0 ? `<span class="t-blue">له ${fmtNum(-af.B)}</span>` : 'الرصيد 0');
+    else if (af && af.FB != null) sub = af.FB > 0 ? `<span class="t-red">علينا ${fmtNum(af.FB)}</span>` : (af.FB < 0 ? `<span class="t-blue">لنا ${fmtNum(-af.FB)}</span>` : 'الرصيد 0');
   } else sub = esc(fmtTime(m.at));
   const det = mvDetail(m);
   return `<div class="mv tap${m.deleted ? ' del' : ''}" data-act="mv" data-id="${m.id}"><span class="ri ${k.c}">${icon(k.icon)}</span>` +
     `<span class="mt"><b>${esc(k.label)}${who ? ' · ' + esc(who) : ''}</b><span>${esc(o.bal ? fmtTime(m.at) + (det ? ' · ' + det : '') : det)}</span></span>` +
     `<span class="me"><b class="${main[1]}">${main[0]}</b><span>${sub}</span></span></div>`;
 }
-function timeline(moves, o) {
+export function timeline(moves, o) {
   return groupByDay(moves).map((g) => {
     return `<div class="day-h">${esc(dayLabel(g.at))}<span>${esc(fmtDate(g.at, true))}</span></div>` +
       `<div class="list">${g.items.map((m) => mvRow(m, o)).join('')}</div>`;
@@ -116,6 +116,20 @@ function homeAlerts(x, s) {
   if (x.late) add('late', 'amber', 'clock', `${custCount(x.late)} دينهم متأخر أكثر من ${s.debtAgeAlertDays} يومًا`, 'data-act="go-cust" data-f="late"');
   const due = x.list.filter((c) => c.need && c.need.dueIn <= 0 && c.need.since < c.need.every * 3).length;
   if (due) add('need', 'blue', 'bell', `${custCount(due)} قد يحتاجون غازًا اليوم حسب عادتهم`, 'data-act="go-cust" data-f="need"');
+  M.dueNotes().slice(0, 3).forEach((n) => {
+    const who = n.customerId ? M.custName(n.customerId) : '';
+    add('note:' + n.id, 'blue', 'bell-ring', esc(n.text) + (n.customerId && M.cstat(n.customerId).B > 0 ? ` — عليه ${fmtNum(M.cstat(n.customerId).B)}` : '') + (who && n.text.indexOf(who.split(' ')[0]) < 0 ? ` (${esc(who)})` : ''),
+      `data-act="note-edit" data-id="${n.id}"`);
+  });
+  const tmr = dayKey(now() + DAY);
+  M.openOrders().filter((o) => o.dueDate && o.dueDate <= tmr).slice(0, 2).forEach((o) => {
+    const left = M.orderState(o).left;
+    add('ord:' + o.id, 'amber', 'factory', `${o.dueDate < today ? 'متأخرة' : (o.dueDate === today ? 'اليوم' : 'غدًا')}: ${fmtNum(left)} قنينة من ${esc(M.facName(o.factoryId))}`, `data-href="#/factory/${o.factoryId}"`);
+  });
+  M.factories().forEach((f) => {
+    const fb = M.fstat(f.id).FB;
+    if (f.debtAlert && fb > f.debtAlert) add('fdebt:' + f.id, 'red', 'factory', `علينا لـ${esc(f.name)} ${fmtNum(fb)}`, `data-href="#/factory/${f.id}"`);
+  });
   const lastBk = Math.max(s.lastExternalBackupAt || 0, 0);
   if (x.moves.length >= 10 && now() - lastBk > 7 * DAY) add('backup', 'blue', 'backup', lastBk ? `آخر نسخة خارج الهاتف ${relDays(lastBk)} — خذ نسخة الآن` : 'لم تأخذ نسخة احتياطية خارج الهاتف بعد', 'data-href="#/backup"');
   return out.length ? `<div class="section" style="margin-top:0;margin-bottom:14px">${out.join('')}</div>` : '';
@@ -141,10 +155,10 @@ function home() {
     `<div class="section">${sectionHead('إجراءات سريعة')}<div class="qa">` +
     qaBtn('sale', 'بيع', 'c-green', 'sale') + qaBtn('cash', 'تسديد', 'c-blue', 'payment') + qaBtn('debt', 'دين', 'c-red', 'debt') +
     qaBtn('recycle', 'قشر رجع', 'c-gray', 'empty') + qaBtn('truck-send', 'إرسال للمعمل', 'c-amber', 'fac-send') +
-    qaBtn('truck-recv', 'استلام من المعمل', 'c-green', 'fac-recv') + qaBtn('expense', 'مصروف', 'c-red', 'expense') + qaBtn('route', 'جولة اليوم', 'c-blue', 'soon') +
+    qaBtn('truck-recv', 'استلام من المعمل', 'c-green', 'fac-recv') + qaBtn('expense', 'مصروف', 'c-red', 'expense') + qaBtn('route', 'جولة اليوم', 'c-blue', 'go-route') +
     '</div></div>' +
 
-    `<div class="section">${sectionHead('اليوم')}<div class="card today tap" data-act="today">` +
+    `<div class="section">${sectionHead('اليوم', '<button class="link" data-act="today">التقرير</button>')}<div class="card today tap" data-act="today">` +
     `<div class="cell"><b>${fmtNum(t.sold)}</b><span>بيع (قنينة)</span></div><div class="cell"><b>${fmtNum(t.profit)}</b><span>ربح</span></div>` +
     `<div class="cell"><b class="${t.newDebt ? 't-red' : ''}">${fmtNum(t.newDebt)}</b><span>دين جديد</span></div><div class="cell"><b>${fmtNum(t.expenses)}</b><span>مصروف</span></div></div></div>` +
 
@@ -178,7 +192,7 @@ const SORT_FN = {
   recent: (a, b, sa, sb) => sb.lastAt - sa.lastAt,
   alpha: (a, b) => a.name.localeCompare(b.name, 'ar'),
 };
-function custRow(c, s) {
+export function custRow(c, s) {
   let end;
   if (s.B > 0) end = `<b class="t-red">${fmtNum(s.B)}</b><span>${s.debtDays ? 'منذ ' + countWord(s.debtDays, DAY_FORMS) : 'اليوم'}</span>`;
   else if (s.B < 0) end = `<b class="t-blue">${fmtNum(-s.B)}</b><span>له علينا</span>`;
@@ -205,6 +219,11 @@ export function customerList(st) {
 }
 function customers(p, ctx) {
   const st = ctx.state('customers', { filter: 'all', q: '', sort: 'debt', region: '', limit: 60 });
+  // من إشعار: #/customers/late أو #/customers/held
+  if (p[0] && st.fromRoute !== p[0] && CUST_FILTERS.some((f) => f[0] === p[0])) {
+    st.fromRoute = p[0]; st.filter = p[0]; st.q = ''; st.region = '';
+    if (p[0] === 'late') st.sort = 'oldest';
+  } else if (!p[0]) st.fromRoute = '';
   const all = M.customers();
   if (!all.length) {
     return {
@@ -285,14 +304,18 @@ function customer(p, ctx) {
   const act = (ic, l, a, cls) => `<button class="qa-btn" data-act="${a}" data-cid="${id}"><span class="qi ${cls}">${icon(ic)}</span>${l}</button>`;
   const acts = '<div class="acts4">' + act('sale', 'بيع', 'sale', 'c-green') + act('cash', 'تسديد', 'payment', 'c-blue') +
     act('debt', 'دين', 'debt', 'c-red') + act('recycle', 'قشر رجع', 'empty', 'c-gray') + '</div>' +
-    `<div class="acts2"><button class="btn" data-act="credit" data-cid="${id}">${icon('credit', 's')}له علينا</button>` +
+    `<div class="acts2 two"><button class="btn" data-act="credit" data-cid="${id}">${icon('credit', 's')}له علينا</button>` +
     `<button class="btn" data-act="refund" data-cid="${id}">${icon('undo', 's')}إرجاع مال</button>` +
-    `<button class="btn" data-act="empty-lend" data-cid="${id}">${icon('tank-o', 's')}إعارة قشر</button></div>`;
+    `<button class="btn" data-act="empty-lend" data-cid="${id}">${icon('tank-o', 's')}إعارة قشر</button>` +
+    `<button class="btn" data-act="note-new" data-cid="${id}">${icon('bell', 's')}ملاحظة/تذكير</button></div>`;
   const need = s.need ? (s.need.dueIn <= 0 ? `<b class="t-amber">اليوم</b>` : `<b>بعد ${fmtNum(s.need.dueIn)}</b>`) : '<b>—</b>';
   const stats = `<div class="section"><div class="stats"><div><b>${fmtNum(s.qty || 0)}</b><span>قنينة كل الوقت</span></div>` +
     `<div><b>${fmtNum(s.qtyMonth || 0)}</b><span>هذا الشهر</span></div>` +
     `<div>${need}<span>${s.need ? `يأخذ كل ${countWord(s.need.every, DAY_FORMS)}` : 'الحاجة القادمة'}</span></div></div></div>`;
-  const note = c.note ? `<div class="note info" style="margin-top:12px">${icon('notes')}<span>${esc(c.note)}</span></div>` : '';
+  const nts = M.notes().filter((n) => n.customerId === id && !n.done);
+  const note = (c.note ? `<div class="note info" style="margin-top:12px">${icon('notes')}<span>${esc(c.note)}</span></div>` : '') +
+    nts.map((n) => `<div class="note ${n.remindAt && n.remindAt < now() ? 'warn' : 'info'} tap" style="margin-top:8px" data-act="note-edit" data-id="${n.id}">${icon(n.remindAt ? 'bell' : 'notes')}` +
+      `<span>${esc(n.text)}${n.remindAt ? ` <b>· ${esc(whenDay(n.remindAt))} ${esc(fmtTime(n.remindAt))}</b>` : ''}</span></div>`).join('');
   const shown = moves.slice(-st.limit);
   const tl = moves.length
     ? `<div class="section">${sectionHead('كشف الحساب', `<span class="faint" style="font-size:.8rem">${fmtNum(moves.length)} حركة</span>`)}` +
@@ -318,6 +341,7 @@ function stock() {
   const facs = M.factories();
   const held = x.list.filter((c) => c.H > 0 && M.cust(c.id) && !M.cust(c.id).walkIn).sort((a, b) => b.H - a.H);
   const issues = x.issues.filter((i) => i.code !== 'orphans');
+  const lastCount = Math.max(store.getSettings().lastCountAt || 0, (x.moves.filter((m) => m.kind === 'adjust').pop() || { at: 0 }).at);
   const html =
     (issues.length ? `<div class="alert red tap" data-act="check" style="margin-bottom:12px">${icon('alert')}<span>${esc(issues[0].text)}</span></div>` : '') +
     '<div class="stock-grid">' +
@@ -330,16 +354,17 @@ function stock() {
     `<b>كل القناني التي أملكها</b><b class="num" style="font-size:1.3rem">${fmtNum(x.owned)}</b></div>` +
     `<div class="bar4"><i style="width:${w(x.F)};background:var(--green)"></i><i style="width:${w(x.E)};background:var(--gray)"></i>` +
     `<i style="width:${w(x.AF)};background:var(--amber)"></i><i style="width:${w(x.H)};background:var(--blue)"></i></div>` +
-    '<p class="faint" style="font-size:.82rem;margin-top:8px">هذا الرقم ثابت إلا عند الشراء أو التلف أو الجرد.</p></div>' +
+    '<p class="faint" style="font-size:.82rem;margin-top:8px">هذا الرقم ثابت إلا عند الشراء أو التلف أو الجرد.' +
+    ` ${lastCount ? 'آخر جرد ' + esc(relDays(lastCount)) + '.' : 'لم تُجرِ جردًا بعد.'}</p></div>` +
     `<div class="section"><div class="btn-row"><button class="btn" data-act="stock-adjust">${icon('list')}جرد فعلي</button>` +
     `<button class="btn" data-act="stock-purchase">${icon('plus')}شراء قناني</button></div>` +
     `<div class="btn-row" style="margin-top:10px"><button class="btn" data-act="stock-damage">${icon('alert')}تلف/فقد</button>` +
     `<button class="btn" data-act="check">${icon('shield')}فحص الأرقام</button></div></div>` +
-    `<div class="section">${sectionHead('المعامل', `<button class="link" data-act="fac-send">${icon('plus', 's')}إرسال</button>`)}` +
+    `<div class="section">${sectionHead('المعامل', facs.length ? '<button class="link" data-href="#/factories">الكل</button>' : '')}` +
     (facs.length ? '<div class="list">' + facs.map((f) => {
       const fs = M.fstat(f.id);
       const bal = fs.FB > 0 ? `<span class="t-red">علينا له ${fmtNum(fs.FB)}</span>` : (fs.FB < 0 ? `<span class="t-blue">لنا عنده ${fmtNum(-fs.FB)}</span>` : 'الحساب صافٍ');
-      return `<div class="row tap" data-act="fac-recv" data-fid="${f.id}"><span class="ri c-amber">${icon('factory')}</span>` +
+      return `<div class="row tap" data-href="#/factory/${f.id}"><span class="ri c-amber">${icon('factory')}</span>` +
         `<span class="rt"><b>${esc(f.name)}</b><span>${bal}</span></span>` +
         `<span class="re"><b class="num">${fmtNum(fs.AF)}</b>&nbsp;<span class="faint" style="font-size:.75rem">قشرة عنده</span></span></div>`;
     }).join('') + '</div>'
@@ -359,7 +384,7 @@ function stock() {
 }
 
 /* ---------------- المزيد ---------------- */
-function moreItem(ic, color, title, sub, attrs) {
+export function moreItem(ic, color, title, sub, attrs) {
   return `<div class="set-item tap row" ${attrs}><span class="si ${color}">${icon(ic)}</span>` +
     `<span class="st"><b>${esc(title)}</b>${sub ? `<span>${esc(sub)}</span>` : ''}</span>${icon('chevron-left', 's faint')}</div>`;
 }
@@ -371,15 +396,20 @@ function more(p, ctx) {
     moreItem('history', 'c-gray', 'سجل النشاط', 'كل حركة مع التراجع وسلة المحذوفات', 'data-href="#/log"') +
     moreItem('stock', 'c-amber', 'المخزون والجرد', 'شراء، تلف، جرد، فحص الأرقام', 'data-href="#/stock"') +
     '</div><div class="list" style="margin-top:12px">' +
-    moreItem('factory', 'c-amber', 'المعامل', 'صفحة المعمل وكشف حسابه — قريبًا', SOON) +
-    moreItem('chart', 'c-green', 'التقارير والأرباح', 'قريبًا', SOON) +
-    moreItem('expense', 'c-red', 'المصروفات', 'قريبًا', SOON) +
-    moreItem('notes', 'c-blue', 'الملاحظات والتذكيرات', 'قريبًا', SOON) +
+    moreItem('chart', 'c-green', 'التقارير والأرباح', 'يوم، أسبوع، شهر، مخصص', 'data-href="#/reports"') +
+    moreItem('factory', 'c-amber', 'المعامل', 'الحساب، القشر عندهم، الطلبيات والحصة', 'data-href="#/factories"') +
+    moreItem('expense', 'c-red', 'المصروفات', 'حسب الشهر والفئة', 'data-href="#/expenses"') +
+    moreItem('notes', 'c-blue', 'الملاحظات والتذكيرات', notesSub(), 'data-href="#/notes"') +
+    moreItem('route', 'c-blue', 'جولة اليوم', 'زبائن المنطقة بالترتيب ومن يحتاج اليوم', 'data-href="#/route"') +
     '</div><div class="list" style="margin-top:12px">' +
     moreItem('backup', 'c-green', 'النسخ الاحتياطي', backupSub(), 'data-href="#/backup"') +
     moreItem('settings', 'c-gray', 'الإعدادات', 'المظهر، الخط، الأصوات، «سجّل»', 'data-href="#/settings"') +
     '</div>' + versionLine(ctx);
   return { tab: 'more', title: 'المزيد', html };
+}
+function notesSub() {
+  const d = M.dueNotes().length;
+  return d ? `${d} تذكير مستحق` : 'تذكير بوقت يصل كإشعار';
 }
 function backupSub() {
   const s = store.getSettings();
@@ -392,7 +422,7 @@ function versionLine(ctx) {
 }
 
 /* ---------------- الإعدادات ---------------- */
-function seg(name, cur, opts, type) {
+export function seg(name, cur, opts, type) {
   return `<div class="seg">${opts.map(([v, l, ic]) =>
     `<button class="${String(cur) === String(v) ? 'on' : ''}" data-act="set" data-k="${name}" data-v="${v}"${type ? ` data-type="${type}"` : ''}>${ic ? icon(ic) : ''}${esc(l)}</button>`).join('')}</div>`;
 }
@@ -438,6 +468,7 @@ function settings(p, ctx) {
     moreItem('tag', 'c-green', 'الأسعار', '', 'data-href="#/prices"') +
     moreItem('bell', 'c-amber', 'حدود التنبيه', `الممتلئ ${s.lowFullAlert} · القشر ${s.emptyPileAlert} · الدين ${s.debtAgeAlertDays} يومًا`, 'data-act="alerts-set"') +
     moreItem('wallet', 'c-blue', 'النقد الافتتاحي', fmtMoney(s.cashOpening || 0), 'data-act="cash-opening"') +
+    moreItem('bell-ring', 'c-amber', 'الإشعارات', 'الملخص اليومي، التذكيرات، الديون القديمة…', 'data-href="#/notify"') +
     '</div></div>' +
 
     `<div class="section">${sectionHead('حفظ البيانات')}<div class="list">` +

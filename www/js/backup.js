@@ -120,25 +120,31 @@ export async function readInternal(name) {
 
 /* ---------------- التصدير ---------------- */
 /** ← { ok, cancelled, name } */
-export async function exportFile() {
-  const enc = await build();
-  const name = stampName('gas-backup', now(), enc.gz);
-  const mime = enc.gz ? 'application/gzip' : 'application/json';
+/** حفظ ملف خارج التطبيق: أصليًا نافذة «حفظ باسم»، وفي المتصفح تنزيل. ← { ok, cancelled? } */
+export async function saveBytes(name, mime, bytes) {
   if (native && P.Droid && P.Droid.saveFile) {
     try {
-      await P.Droid.saveFile({ name, mime, data: toB64(enc.bytes) });
+      await P.Droid.saveFile({ name, mime, data: toB64(bytes) });
     } catch (e) {
       if (e && (e.code === 'CANCELLED' || /cancel/i.test(e.message || ''))) return { ok: false, cancelled: true };
       throw e;
     }
   } else {
-    const url = URL.createObjectURL(new Blob([enc.bytes], { type: mime }));
+    const url = URL.createObjectURL(new Blob([bytes], { type: mime }));
     const a = document.createElement('a');
     a.href = url; a.download = name; a.style.display = 'none';
     document.body.appendChild(a);
     a.click();
     setTimeout(() => { URL.revokeObjectURL(url); a.remove(); }, 2000);
   }
+  return { ok: true, name };
+}
+
+export async function exportFile() {
+  const enc = await build();
+  const name = stampName('gas-backup', now(), enc.gz);
+  const r = await saveBytes(name, enc.gz ? 'application/gzip' : 'application/json', enc.bytes);
+  if (!r.ok) return r;
   await store.setSettings({ lastExternalBackupAt: now() });
   return { ok: true, name };
 }

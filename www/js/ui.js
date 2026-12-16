@@ -54,6 +54,15 @@ export function toast(msg, opts) {
     setTimeout(() => { if (el.parentNode) el.parentNode.removeChild(el); }, 220);
   };
   const timer = setTimeout(close, ms);
+  if (opts.onTap) {
+    el.classList.add('tap');
+    el.addEventListener('click', (e) => {
+      if (e.target.closest('.ta')) return;
+      clearTimeout(timer);
+      close();
+      opts.onTap();
+    });
+  }
   if (opts.undo) {
     el.querySelector('.ta').addEventListener('click', async (e) => {
       e.stopPropagation();

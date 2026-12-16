@@ -4,6 +4,8 @@ import * as ui from './ui.js';
 import { icon, toast } from './ui.js';
 import { esc } from './util.js';
 import { ROUTES } from './views.js';
+import { ROUTES2 } from './views2.js';
+import * as N from './notify.js';
 import { bindForms, actions, forms } from './forms.js';
 import * as util from './util.js';
 import { initFx, sfx } from './fx.js';
@@ -14,6 +16,7 @@ import * as sheets from './sheets.js';
 import * as BK from './backup.js';
 import * as BC from './backup-core.js';
 
+Object.keys(ROUTES2).forEach((k) => { ROUTES[k] = ROUTES2[k]; });
 const $ = (id) => document.getElementById(id);
 const html = document.documentElement;
 const Cap = window.Capacitor || null;
@@ -104,12 +107,16 @@ function saveScroll() {
   if (lastKey) state('scroll:' + lastKey).y = window.pageYOffset || 0;
 }
 
+function bellBtn() {
+  const n = M.dueNotes().length;
+  return `<button class="tb-btn" data-href="#/notes" aria-label="التذكيرات">${icon('bell')}${n ? `<span class="tb-badge">${n > 9 ? '9+' : n}</span>` : ''}</button>`;
+}
 function topbar(v, r) {
   const backBtn = v.back || ROOTS.indexOf(r.name) < 0
     ? `<button class="tb-btn" data-act="nav-back" aria-label="رجوع">${icon('arrow-right')}</button>` : '';
   const tools = v.tools != null ? v.tools : v.back || v.bare ? '' :
     `<button class="tb-btn" data-act="soon" aria-label="بحث شامل">${icon('search')}</button>` +
-    `<button class="tb-btn" data-act="soon" aria-label="التذكيرات">${icon('bell')}</button>`;
+    bellBtn();
   $('top').innerHTML = `<div class="topbar">${v.bare ? '<span style="width:8px"></span>' : backBtn}<div class="title">${esc(v.title || '')}</div>${tools}</div>`;
 }
 
@@ -201,6 +208,7 @@ async function boot() {
   if (store.status.recovered) toast(`استُعيدت ${store.status.recovered} حركة من المرآة بعد انقطاع مفاجئ`, { kind: 'ok', ms: 5000 });
   // النسخة اليومية الداخلية بعد استقرار الواجهة
   setTimeout(() => { BK.autoDaily().catch((e) => console.warn('backup', e)); }, 2500);
+  N.initNotify(ctx);
 
   if (Plugins.App) {
     Plugins.App.addListener('backButton', onBackButton);
@@ -216,7 +224,7 @@ async function boot() {
 }
 
 // للاختبار (Playwright): البذر السريع والتحقق من الأرقام
-window.__app = { store, ui, util, ctx, actions, forms, isNative, M, calc, parser, sheets, BK, BC, sfx };
+window.__app = { store, ui, util, ctx, actions, forms, isNative, M, calc, parser, sheets, BK, BC, sfx, N };
 
 boot().catch((e) => {
   console.error(e);

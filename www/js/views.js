@@ -1,12 +1,14 @@
 // الشاشات: كل شاشة دالة ترجع { tab, title, back?, tools?, bare?, html }. لا مستمعات هنا (كل التفاعل عبر data-act / data-form / data-href).
 // الأرقام كلها مشتقة من الحركات عبر M.ix() (calc.js) — لا شيء مخزّن.
 import { icon, stepper } from './ui.js';
-import { esc, fmtNum, fmtMoney, amountWords, fmtDate, fmtDay, fmtTime, relDays, whenDay, dayKey, now, countWord, DAY_FORMS } from './util.js';
+import { esc, fmtNum, fmtMoney, amountWords, fmtDate, fmtDay, fmtTime, relDays, whenDay, dayKey, now, countWord, DAY_FORMS, iqPhone } from './util.js';
 import * as store from './store.js';
 import * as M from './model.js';
 import { groupByDay } from './calc.js';
 import { kindOf, GROUPS, bottles, empties, saleTotal } from './kinds.js';
 import { avatar } from './sheets.js';
+import * as V from './voice.js';
+import * as BK from './backup.js';
 
 const DAY = 86400000;
 
@@ -143,11 +145,11 @@ function home() {
   const html =
     `<button class="rec-bar" data-act="rec"><span class="bolt">${icon('bolt')}</span>` +
     '<span class="txt"><b>سجّل…</b><span>مثال: أحمد أخذ 3 قناني ودفع 20</span></span>' +
-    `<span class="mic">${icon('mic')}</span></button>` +
+    `<span class="mic"${V.supported() ? ' data-act="rec-voice"' : ''}>${icon('mic')}</span></button>` +
     homeAlerts(x, s) +
     '<div class="hero"><div class="hero-grid">' +
-    stat('cash', 'نقد اليوم', money(t.cashIn - t.cashOut), `في اليد: ${fmtNum(x.cash)}`, 'data-act="today"') +
-    stat('debt', 'ديون الزبائن', money(x.debtTotal), `على ${custCount(x.debtors)}`, 'data-act="go-cust" data-f="debt"') +
+    stat('cash', 'نقد اليوم', `<span class="amt">${money(t.cashIn - t.cashOut)}</span>`, `في اليد: <span class="amt">${fmtNum(x.cash)}</span>`, 'data-act="today"') +
+    stat('debt', 'ديون الزبائن', `<span class="amt">${money(x.debtTotal)}</span>`, `على ${custCount(x.debtors)}`, 'data-act="go-cust" data-f="debt"') +
     stat('tank', 'ممتلئ', fmtNum(x.F), `حد التنبيه ${s.lowFullAlert}`, 'data-href="#/stock"', `<div class="meter"><i style="width:${lowPct}%"></i></div>`) +
     stat('tank-o', 'قشر', fmtNum(x.E), `عند المعامل: ${fmtNum(x.AF)}`, 'data-href="#/stock"') +
     '</div></div>' +
@@ -159,11 +161,11 @@ function home() {
     '</div></div>' +
 
     `<div class="section">${sectionHead('اليوم', '<button class="link" data-act="today">التقرير</button>')}<div class="card today tap" data-act="today">` +
-    `<div class="cell"><b>${fmtNum(t.sold)}</b><span>بيع (قنينة)</span></div><div class="cell"><b>${fmtNum(t.profit)}</b><span>ربح</span></div>` +
-    `<div class="cell"><b class="${t.newDebt ? 't-red' : ''}">${fmtNum(t.newDebt)}</b><span>دين جديد</span></div><div class="cell"><b>${fmtNum(t.expenses)}</b><span>مصروف</span></div></div></div>` +
+    `<div class="cell"><b>${fmtNum(t.sold)}</b><span>بيع (قنينة)</span></div><div class="cell"><b class="amt">${fmtNum(t.profit)}</b><span>ربح</span></div>` +
+    `<div class="cell"><b class="amt ${t.newDebt ? 't-red' : ''}">${fmtNum(t.newDebt)}</b><span>دين جديد</span></div><div class="cell"><b class="amt">${fmtNum(t.expenses)}</b><span>مصروف</span></div></div></div>` +
 
     `<div class="section">${sectionHead('آخر الحركات', last.length ? '<button class="link" data-href="#/log">الكل</button>' : '')}` +
-    (last.length ? `<div class="list">${last.map((m) => mvRow(m)).join('')}</div>`
+    (last.length ? `<div class="list amt-list">${last.map((m) => mvRow(m)).join('')}</div>`
       : '<div class="card">' + emptyState('history', 'لا حركات بعد', 'سجّل أول بيع من زر «سجّل» أو من الأزرار السريعة.',
         `<button class="btn primary" data-act="rec">${icon('bolt')}سجّل أول حركة</button>`) + '</div>') +
     '</div>';
@@ -200,7 +202,7 @@ export function custRow(c, s) {
   if (s.H > 0) end += `<span class="hb">${icon('tank')}${s.H}</span>`;
   const reg = c.regionId ? M.regionName(c.regionId) : '';
   const sub = [reg, s.lastAt ? 'آخر تعامل ' + relDays(s.lastAt) : 'لا تعاملات بعد'].filter(Boolean).join(' · ');
-  return `<div class="c-row tap" data-href="#/customer/${c.id}">${avatar(c.name, s.status)}` +
+  return `<div class="c-row tap amt-row" data-href="#/customer/${c.id}">${avatar(c.name, s.status)}` +
     `<span class="ct"><b>${esc(c.name)}${c.pinned ? icon('star-fill') : ''}</b><span>${esc(sub)}</span></span>` +
     `<span class="ce">${end}</span></div>`;
 }
@@ -261,14 +263,7 @@ function custListHtml(st) {
 
 /* ---------------- صفحة الزبون ---------------- */
 // رقم عراقي 07xx → 9647xx لواتساب
-export function waNumber(phone) {
-  let d = String(phone || '').replace(/\D/g, '');
-  if (!d) return '';
-  if (d.indexOf('00') === 0) d = d.slice(2);
-  else if (d.charAt(0) === '0') d = '964' + d.slice(1);
-  else if (d.length === 10 && d.charAt(0) === '7') d = '964' + d;
-  return d;
-}
+export const waNumber = iqPhone;
 const TYPE_L = { home: 'بيت', shop: 'محل', restaurant: 'مطعم', other: '' };
 function customer(p, ctx) {
   const id = p[0];
@@ -288,7 +283,7 @@ function customer(p, ctx) {
   const head = `<div class="c-head">${avatar(c.name, s.status)}<div class="ct"><h2>${esc(c.name)}${c.pinned ? ' ' + icon('star-fill', 's t-amber') : ''}</h2>` +
     `<span>${esc(sub || (c.phone ? '' : 'بلا هاتف'))}${c.phone ? (sub ? ' · ' : '') + '<span class="ltr">' + esc(c.phone) + '</span>' : ''}</span></div>` +
     (c.phone ? `<div class="c-acts"><a class="icon-btn" href="tel:${esc(c.phone)}" aria-label="اتصال">${icon('phone')}</a>` +
-      (wa ? `<a class="icon-btn wa" href="https://wa.me/${wa}" aria-label="واتساب">${icon('whatsapp')}</a>` : '') + '</div>' : '') + '</div>';
+      (wa ? `<button class="icon-btn wa" data-act="wa" data-cid="${id}" aria-label="واتساب">${icon('whatsapp')}</button>` : '') + '</div>' : '') + '</div>';
   let bl, bv, bw = '', bs = [];
   if (s.B > 0) { bl = 'عليه'; bv = s.B; bw = amountWords(s.B); bs.push(s.debtDays ? 'أقدم دين غير مسدد منذ ' + countWord(s.debtDays, DAY_FORMS) : 'دين من اليوم'); }
   else if (s.B < 0) { bl = 'له علينا'; bv = -s.B; bw = amountWords(-s.B); bs.push('يُخصم تلقائيًا من مشترياته القادمة'); }
@@ -307,7 +302,9 @@ function customer(p, ctx) {
     `<div class="acts2 two"><button class="btn" data-act="credit" data-cid="${id}">${icon('credit', 's')}له علينا</button>` +
     `<button class="btn" data-act="refund" data-cid="${id}">${icon('undo', 's')}إرجاع مال</button>` +
     `<button class="btn" data-act="empty-lend" data-cid="${id}">${icon('tank-o', 's')}إعارة قشر</button>` +
-    `<button class="btn" data-act="note-new" data-cid="${id}">${icon('bell', 's')}ملاحظة/تذكير</button></div>`;
+    `<button class="btn" data-act="note-new" data-cid="${id}">${icon('bell', 's')}ملاحظة/تذكير</button>` +
+    `<button class="btn" data-act="statement" data-cid="${id}">${icon('statement', 's')}كشف حساب</button>` +
+    (s.B > 0 && wa ? `<button class="btn" data-act="wa" data-cid="${id}">${icon('whatsapp', 's')}تذكير بالدين</button>` : `<button class="btn" data-act="wa" data-cid="${id}"${wa ? '' : ' disabled'}>${icon('whatsapp', 's')}واتساب</button>`) + '</div>';
   const need = s.need ? (s.need.dueIn <= 0 ? `<b class="t-amber">اليوم</b>` : `<b>بعد ${fmtNum(s.need.dueIn)}</b>`) : '<b>—</b>';
   const stats = `<div class="section"><div class="stats"><div><b>${fmtNum(s.qty || 0)}</b><span>قنينة كل الوقت</span></div>` +
     `<div><b>${fmtNum(s.qtyMonth || 0)}</b><span>هذا الشهر</span></div>` +
@@ -372,7 +369,7 @@ function stock() {
     (held.length ? `<div class="section">${sectionHead('الأمانات عند الزبائن')}<div class="list">` +
       held.slice(0, 15).map((c) => {
         const cc = M.cust(c.id);
-        return `<div class="c-row tap" data-href="#/customer/${c.id}">${avatar(cc.name, c.status)}<span class="ct"><b>${esc(cc.name)}</b>` +
+        return `<div class="c-row tap amt-row" data-href="#/customer/${c.id}">${avatar(cc.name, c.status)}<span class="ct"><b>${esc(cc.name)}</b>` +
           `<span>${c.lastAt ? 'آخر تعامل ' + esc(relDays(c.lastAt)) : ''}</span></span><span class="ce"><span class="hb">${icon('tank')}${c.H}</span></span></div>`;
       }).join('') + '</div>' +
       (held.length > 15 ? `<button class="btn block" style="margin-top:10px" data-act="go-cust" data-f="held">الكل (${held.length})</button>` : '') + '</div>' : '');
@@ -471,11 +468,21 @@ function settings(p, ctx) {
     moreItem('bell-ring', 'c-amber', 'الإشعارات', 'الملخص اليومي، التذكيرات، الديون القديمة…', 'data-href="#/notify"') +
     '</div></div>' +
 
+    `<div class="section">${sectionHead('الوصل والمشاركة والأمان')}<div class="list">` +
+    moreItem('printer', 'c-green', 'الوصل والطابعة', s.printer ? 'الطابعة: ' + s.printer.name + (s.autoPrint ? ' · طباعة تلقائية' : '') : 'اختيار طابعة البلوتوث، الطباعة التلقائية', 'data-href="#/printer"') +
+    moreItem('whatsapp', 'c-green', 'رسالة تذكير الدين', 'القالب الذي يُرسل بواتساب', 'data-act="wa-template"') +
+    moreItem('contacts', 'c-blue', 'تصدير الأرقام إلى جهات الهاتف', 'حتى يفتح واتساب محادثة الزبون مع الوصل', 'data-act="contacts-export"') +
+    moreItem('lock', 'c-amber', 'القفل وإخفاء المبالغ', s.lock ? (s.lockMode === 'pin' ? 'مفعّل برمز خاص' : 'مفعّل بالبصمة/رمز الهاتف') : 'غير مفعّل', 'data-href="#/security"') +
+    '</div></div>' +
+
     `<div class="section">${sectionHead('حفظ البيانات')}<div class="list">` +
     storageItem(per, ctx.isNative) +
     moreItem('backup', 'c-green', 'النسخ الاحتياطي', backupSub(), 'data-href="#/backup"') +
     `<div class="set-item"><span class="si c-blue">${icon('database')}</span><span class="st"><b>قاعدة البيانات</b>` +
     `<span>${store.status.memOnly ? 'تعمل في الذاكرة فقط — ' + esc(store.status.error) : 'IndexedDB · نسخة البنية ' + store.SCHEMA_VER}</span></span></div>` +
+    '</div></div>' +
+    `<div class="section">${sectionHead('عن التطبيق')}<div class="list">` +
+    moreItem('cloud-down', 'c-blue', 'فحص التحديث', 'الإصدار المثبّت ' + (ctx.appInfo.build || 'تطوير'), 'data-act="upd-check"') +
     '</div></div>' + versionLine(ctx);
   return { tab: 'more', title: 'الإعدادات', back: true, html };
 }
@@ -642,6 +649,8 @@ function backup(p, ctx) {
     `<div class="card bk-big">${icon('cloud-up')}<b>تصدير نسخة كاملة</b><span>ملف واحد مضغوط فيه كل شيء (بلا رمز القفل)</span>` +
     `<button class="btn primary block big" style="margin-top:12px" data-act="bk-export">${icon('download')}تصدير وحفظ</button>` +
     (ext ? `<span style="margin-top:8px">آخر تصدير: ${esc(fmtDate(ext, true) + ' ' + fmtTime(ext))}</span>` : '') + '</div>' +
+    `<button class="btn block" style="margin-top:10px" data-act="bk-share">${icon('share')}إرسال النسخة (واتساب، تيليغرام، البريد)</button>` +
+    folderCard(s) +
     `<div class="section">${sectionHead('الاستعادة من ملف')}<div class="card">` +
     '<p class="muted" style="font-size:.9rem;margin-bottom:10px">اختر ملف نسخة (.json.gz أو .json). ستُعرض محتوياته قبل أي تغيير، وتُؤخذ نسخة تلقائية من الوضع الحالي أولًا.</p>' +
     `<button class="btn block" data-act="bk-import">${icon('restore')}اختيار ملف…</button>` +
@@ -654,6 +663,21 @@ function backup(p, ctx) {
         : '<div class="card"><p class="faint">لا نسخ بعد — تُؤخذ نسخة تلقائيًا كل يوم عند فتح التطبيق.</p></div>') +
     `<p class="faint" style="font-size:.82rem;margin:8px 6px">يُحتفظ بآخر ${s.backupKeep || 7} نسخ يومية. هذه تحمي من الخطأ، لا من ضياع الهاتف.</p></div>`;
   return { tab: 'more', title: 'النسخ الاحتياطي', back: true, html };
+}
+
+function folderCard(s) {
+  const f = s.extFolder;
+  let body;
+  if (f && f.uri) {
+    body = `<div class="row" style="padding:0;margin-bottom:10px"><span class="ri ${f.lost ? 'c-red' : 'c-green'}">${icon(f.lost ? 'alert' : 'folder-check')}</span>` +
+      `<span class="rt"><b>${esc(f.name || 'المجلد المختار')}</b><span>${f.lost ? 'انتهى الإذن — اختر المجلد من جديد' : (s.lastFolderBackupAt ? 'آخر نسخة ' + esc(relDays(s.lastFolderBackupAt) + ' ' + fmtTime(s.lastFolderBackupAt)) : 'لم تُكتب نسخة بعد')}</span></span></div>` +
+      `<div class="btn-row"><button class="btn" data-act="bk-folder-now">${icon('refresh', 's')}نسخة الآن</button><button class="btn" data-act="bk-folder">${icon('folder', 's')}تغيير</button><button class="btn danger-t" data-act="bk-folder-off">${icon('x', 's')}إيقاف</button></div>`;
+  } else {
+    body = '<p class="muted" style="font-size:.9rem;margin-bottom:10px">اختر مجلدًا مرة واحدة (مثل Documents أو مجلد Google Drive) فتُكتب فيه نسخة كل يوم تلقائيًا — تبقى حتى لو حُذف التطبيق.</p>' +
+      `<button class="btn primary block" data-act="bk-folder"${BK.folderNative ? '' : ' disabled'}>${icon('folder')}اختيار المجلد</button>` +
+      (BK.folderNative ? '' : '<p class="faint" style="font-size:.8rem;margin-top:6px">يعمل داخل التطبيق على الهاتف.</p>');
+  }
+  return `<div class="section">${sectionHead('النسخ التلقائي لمجلد خارجي')}<div class="card">${body}</div></div>`;
 }
 
 /* ---------------- تجربة المكوّنات (للمطوّر، مخفية) ---------------- */

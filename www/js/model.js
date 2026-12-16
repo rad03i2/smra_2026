@@ -146,6 +146,10 @@ function clean(m) {
  * يسجّل حركة جديدة. mv = حقول الحركة. opts = { newCustomer: {name, ...}, newFactory: {name}, walkIn: true }
  * يرجع { rec, undo, who }
  */
+// من يريد أن يعرف بكل حركة جديدة (الطباعة التلقائية) — مسار واحد لكل المواضع
+const recHooks = [];
+export function onRecorded(fn) { recHooks.push(fn); }
+
 export async function record(mv, opts) {
   opts = opts || {};
   const changes = [];
@@ -180,6 +184,7 @@ export async function record(mv, opts) {
     changes.push({ table: 'movements', rec: x });
   });
   const r = await store.write(changes, { log: { text: describe(m, who) + ((opts.also || []).length ? ' + ' + opts.also.map((a) => describe(a, who)).join(' + ') : ''), kind: m.kind } });
+  recHooks.forEach((fn) => { try { fn(r.recs[0]); } catch (e) { console.warn(e); } });
   return { rec: r.recs[0], undo: r.undo, who };
 }
 

@@ -1,4 +1,4 @@
-// اختبارات تكامل المراحل 0 و1 و2 بـ Playwright (chromium) على هاتف 390×844 وتابلت.
+// اختبارات تكامل المراحل 0 و1 و2 و3 بـ Playwright (chromium) على هاتف 390×844 وتابلت.
 // تشغيل: npm run e2e   (يشغّل خادمًا ثابتًا لـ www بنفسه). اللقطات في tests/e2e/shots/ (غير مرفوعة).
 // متغيرات: SHOTS_DIR لمجلد اللقطات، DSF لكثافة الشاشة (افتراضيًا 2).
 import { createRequire } from 'node:module';
@@ -8,6 +8,7 @@ import { join, extname, dirname, normalize } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import assert from 'node:assert/strict';
 import { phase2 } from './phase2.mjs';
+import { phase3 } from './phase3.mjs';
 
 const require = createRequire(import.meta.url);
 let chromium;
@@ -533,6 +534,9 @@ async function main() {
 
   /* ================= المرحلة 2 ================= */
   await phase2({ browser, base, step, newPage, seed, ixv, shot, sheetOpen, sheetGone, nav });
+
+  /* ================= المرحلة 3 ================= */
+  await phase3({ browser, base, step, newPage, seed, ixv, shot, sheetOpen, sheetGone, nav });
 
   await step('تابلت أفقي 1280×800: الشريط يصير عمودًا جانبيًا', async () => {
     const p = await newPage(browser, base, { viewport: { width: 1280, height: 800 }, isMobile: false, hasTouch: true, seed: true });

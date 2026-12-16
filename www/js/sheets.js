@@ -5,6 +5,9 @@ import { esc, fmtNum, fmtMoney, amountWords, fmtDate, fmtDay, fmtTime, relDays, 
 import { haptic, sfx, fxFor } from './fx.js';
 import * as store from './store.js';
 import * as M from './model.js';
+import { receiptSheet } from './sheets3.js';
+import { printMove } from './print.js';
+import { RECEIPT_KINDS } from './receipt.js';
 import { KIND, kindOf, describe, toastText, bottles, empties as emptiesW } from './kinds.js';
 
 /* ---------------- أدوات مشتركة ---------------- */
@@ -824,15 +827,19 @@ export function detailSheet(id) {
     `<div class="kvs">${rows.join('')}</div>`;
   const foot = m.deleted
     ? `<button class="btn primary block big" data-restore>${icon('restore')}استرجاع</button>`
-    : `<div class="btn-row"><button class="btn big" data-edit>${icon('edit')}تعديل</button><button class="btn big danger-t" data-del>${icon('trash')}حذف</button></div>`;
+    : (m.customerId && RECEIPT_KINDS.indexOf(m.kind) >= 0 && !m.opening
+      ? `<div class="btn-row" style="margin-bottom:8px"><button class="btn big" data-rcpt>${icon('receipt')}الوصل</button><button class="btn big" data-print>${icon('printer')}طباعة</button></div>` : '') +
+      `<div class="btn-row"><button class="btn big" data-edit>${icon('edit')}تعديل</button><button class="btn big danger-t" data-del>${icon('trash')}حذف</button></div>`;
   return openSheet({
     title: 'تفاصيل الحركة', body, foot,
     onOpen(el, sheet) {
       el.addEventListener('click', async (e) => {
         if (e.target.closest('[data-href]')) { sheet.close('nav'); return; }
-        const t = e.target.closest('[data-edit],[data-del],[data-restore]');
+        const t = e.target.closest('[data-edit],[data-del],[data-restore],[data-rcpt],[data-print]');
         if (!t) return;
-        if (t.hasAttribute('data-edit')) { sheet.close('edit'); editMove(m); }
+        if (t.hasAttribute('data-rcpt')) { sheet.close('receipt'); receiptSheet(m.id); }
+        else if (t.hasAttribute('data-print')) { t.disabled = true; await printMove(m.id); t.disabled = false; }
+        else if (t.hasAttribute('data-edit')) { sheet.close('edit'); editMove(m); }
         else if (t.hasAttribute('data-del')) { await deleteMove(m, () => sheet.close('deleted')); }
         else {
           const r = await store.restore('movements', m.id, { log: { text: 'استرجاع: ' + describe(m, who), kind: m.kind } });

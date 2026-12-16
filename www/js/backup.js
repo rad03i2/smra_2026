@@ -67,13 +67,14 @@ function hasData() {
   return store.all('movements').length > 0 || store.all('customers').length > 0;
 }
 
-/** نسخة داخلية. kind: 'daily' | 'restore' (قبل الاستعادة) */
+const POINT = { restore: 'restore-point', update: 'update-point' };
+/** نسخة داخلية. kind: 'daily' | 'restore' (قبل الاستعادة) | 'update' (قبل التحديث) */
 export async function makeInternal(kind) {
   const enc = await build();
-  const name = stampName(kind === 'restore' ? 'restore-point' : 'backup', now(), enc.gz);
+  const name = stampName(POINT[kind] || 'backup', now(), enc.gz);
   await box().write(name, enc.bytes);
   await prune();
-  if (kind !== 'restore') await store.setSettings({ lastBackupAt: now() });
+  if (!POINT[kind]) await store.setSettings({ lastBackupAt: now() });
   return name;
 }
 async function prune() {
@@ -81,18 +82,72 @@ async function prune() {
   const all = await box().list();
   const daily = all.filter((f) => f.name.indexOf('backup-') === 0).sort((a, b) => (a.name < b.name ? 1 : -1));
   const points = all.filter((f) => f.name.indexOf('restore-point-') === 0).sort((a, b) => (a.name < b.name ? 1 : -1));
-  const drop = daily.slice(keep).concat(points.slice(3));
+  const upd = all.filter((f) => f.name.indexOf('update-point-') === 0).sort((a, b) => (a.name < b.name ? 1 : -1));
+  const drop = daily.slice(keep).concat(points.slice(3), upd.slice(2));
   for (let i = 0; i < drop.length; i++) {
     try { await box().remove(drop[i].name); } catch (e) { /* لا شيء */ }
   }
 }
 
-/** عند الإقلاع: نسخة واحدة يوميًا (إن وُجدت بيانات) */
+/** عند الإقلاع وعند الخروج: نسخة واحدة يوميًا (إن وُجدت بيانات) + نسخة في المجلد الخارجي إن اختير */
 export async function autoDaily() {
   const s = store.getSettings();
   if (!hasData()) return null;
-  if (s.lastBackupAt && dayKey(s.lastBackupAt) === dayKey(now())) return null;
-  return makeInternal('daily');
+  let name = null;
+  if (!(s.lastBackupAt && dayKey(s.lastBackupAt) === dayKey(now()))) name = await makeInternal('daily');
+  const f = s.extFolder;
+  if (f && f.uri && !(s.lastFolderBackupAt && dayKey(s.lastFolderBackupAt) === dayKey(now()))) {
+    await writeExternal().catch((e) => console.warn('folder backup', e));
+  }
+  return name;
+}
+
+/* ---------------- المجلد الخارجي (القسم 17.3): يُختار مرة بإذن دائم وتُكتب فيه النسخة اليومية ---------------- */
+export const folderNative = !!(native && P.Droid && P.Droid.pickFolder);
+/** ← { uri, name } أو null عند الإلغاء */
+export async function pickFolder() {
+  if (!folderNative) throw new Error('اختيار المجلد يعمل داخل التطبيق على الهاتف');
+  let r;
+  try {
+    r = await P.Droid.pickFolder();
+  } catch (e) {
+    if (e && (e.code === 'CANCELLED' || /cancel/i.test(e.message || ''))) return null;
+    throw e;
+  }
+  await store.setSettings({ extFolder: { uri: r.uri, name: r.name } });
+  await writeExternal();
+  return r;
+}
+export async function forgetFolder() {
+  await store.setSettings({ extFolder: null });
+}
+/** يكتب النسخة الحالية في المجلد (اسم باليوم: نسخة واحدة لكل يوم، ويُحتفظ بآخر 30) ← { name } أو null */
+export async function writeExternal() {
+  const f = store.getSettings().extFolder;
+  if (!f || !f.uri || !folderNative || !hasData()) return null;
+  const enc = await build();
+  const d = new Date(now());
+  const name = `gas-backup-${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}.json${enc.gz ? '.gz' : ''}`;
+  try {
+    await P.Droid.writeFolder({ uri: f.uri, name, mime: enc.gz ? 'application/gzip' : 'application/json', data: toB64(enc.bytes), prefix: 'gas-backup-', keep: 30 });
+  } catch (e) {
+    if (e && e.code === 'NOPERM') await store.setSettings({ extFolder: Object.assign({}, f, { lost: true }) });
+    throw e;
+  }
+  const t = now();
+  await store.setSettings({ lastFolderBackupAt: t, lastExternalBackupAt: t, extFolder: Object.assign({}, f, { lost: false }) });
+  return { name };
+}
+
+/** «إرسال النسخة»: مشاركة الملف لواتساب (لنفسه) أو تيليغرام أو البريد */
+export async function shareBackup() {
+  const enc = await build();
+  const name = stampName('gas-backup', now(), enc.gz);
+  const mime = enc.gz ? 'application/gzip' : 'application/json';
+  if (native && P.Droid && P.Droid.share) await P.Droid.share({ name, mime, data: toB64(enc.bytes), title: 'إرسال النسخة الاحتياطية' });
+  else await saveBytes(name, mime, enc.bytes);
+  await store.setSettings({ lastExternalBackupAt: now() });
+  return { ok: true, name };
 }
 
 function nameDate(name) {
@@ -105,9 +160,10 @@ export async function listInternal() {
   return all.map((f) => {
     const at = nameDate(f.name) || f.at;
     const point = f.name.indexOf('restore-point-') === 0;
+    const upd = f.name.indexOf('update-point-') === 0;
     return {
       name: f.name, at,
-      label: (point ? 'قبل الاستعادة · ' : '') + fmtDate(at, true) + ' ' + fmtTime(at),
+      label: (point ? 'قبل الاستعادة · ' : (upd ? 'قبل التحديث · ' : '')) + fmtDate(at, true) + ' ' + fmtTime(at),
       sub: f.size ? Math.max(1, Math.round(f.size / 1024)) + ' ك.ب' : '',
     };
   }).sort((a, b) => b.at - a.at);

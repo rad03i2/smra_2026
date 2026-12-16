@@ -279,7 +279,7 @@ p { margin: 0; }
 .btn.block { display: flex; width: 100%; }
 .btn[disabled] { opacity: .45; pointer-events: none; }
 .btn-row { display: flex; }
-.btn-row > .btn { flex: 1; }
+.btn-row > .btn { flex: 1; min-width: 0; padding-left: 10px; padding-right: 10px; }
 .btn-row > .btn + .btn { margin-right: 10px; }
 
 /* شرائح واختيار مقطّع */
@@ -771,3 +771,69 @@ html.sheet-open #toasts { bottom: auto; top: calc(var(--safe-t) + 10px); }
 .btn-col > .btn { display: flex; width: 100%; justify-content: flex-start; font-size: .92rem; }
 .btn-col > .btn + .btn { margin-top: 8px; }
 textarea.input { min-height: 84px; padding-top: 10px; line-height: 1.6; resize: vertical; }
+
+/* ===================== المرحلة 3 ===================== */
+/* الوصل وكشف الحساب */
+.rc-box { background: var(--surface2); border-radius: var(--radius-s); padding: 10px; text-align: center; min-height: 120px; }
+.rc-img { display: block; width: 100%; max-width: 384px; margin: 0 auto; background: #fff; box-shadow: 0 2px 10px rgba(0, 0, 0, .12); }
+.rc-sheet .chips { margin-bottom: 10px; }
+.rc-acts { display: grid; grid-template-columns: 1fr 1fr 1fr; grid-gap: 8px; margin-top: 12px; }
+.rc-acts .btn { padding: 6px 4px; font-size: .95rem; }
+.btn.wa-btn { background: #25d366; color: #fff; border-color: #25d366; }
+.btn.wa-btn:disabled { opacity: .5; }
+.c-acts .icon-btn.wa { color: #128c4a; }
+
+/* الميكروفون في «سجّل» */
+.mic-btn.on { background: var(--red); color: #fff; border-color: var(--red); animation: micpulse 1.2s infinite; box-shadow: 0 0 0 calc(var(--lvl, 0) * 14px) rgba(220, 38, 38, .25); }
+@keyframes micpulse { 0% { opacity: 1; } 50% { opacity: .82; } 100% { opacity: 1; } }
+.rec-card.listen { border-color: var(--g-400); background: var(--g-50); }
+.listen-t { display: flex; align-items: center; color: var(--ink2); font-size: .95rem; }
+.listen-t .pulse { width: 12px; height: 12px; border-radius: 50%; background: var(--red); margin-left: 10px; flex: none; animation: micpulse 1s infinite; }
+[data-theme=dark] .rec-card.listen { background: var(--surface2); }
+.rec-bar .mic { padding: 8px; margin: -8px -2px -8px -8px; border-radius: 50%; }
+
+/* إخفاء المبالغ */
+html.hide-amt .amt, html.hide-amt .amt-list .me b, html.hide-amt .amt-row .ce b { color: transparent !important; text-shadow: 0 0 11px var(--ink); }
+html.hide-amt .hero .amt { text-shadow: 0 0 12px #fff; }
+html.hide-amt .amt small { color: transparent; }
+
+/* القفل */
+#lock { display: none; }
+html.locked #top, html.locked #view, html.locked #tabs, html.locked #sheets, html.locked #toasts { visibility: hidden; }
+html.locked #lock { display: block; position: fixed; top: 0; left: 0; right: 0; bottom: 0; z-index: 500; background: var(--hero); color: #fff; overflow: auto; }
+html.locked body { background: #065f46; }
+.lk-box { max-width: 360px; margin: 0 auto; padding: calc(var(--safe-t) + 70px) 24px calc(var(--safe-b) + 24px); text-align: center; }
+.lk-ic { display: inline-flex; width: 72px; height: 72px; border-radius: 50%; background: rgba(255, 255, 255, .16); align-items: center; justify-content: center; }
+.lk-ic .ic { width: 36px; height: 36px; }
+.lk-box h2 { font-size: 1.4rem; font-weight: 800; margin-top: 14px; }
+.lk-sub { opacity: .85; margin-top: 4px; }
+.lk-msg { min-height: 1.5em; font-size: .9rem; margin-top: 6px; color: #fde68a; }
+.lk-open { margin-top: 34px; width: 100%; background: #fff; color: #065f46; }
+.pin-dots { display: flex; justify-content: center; margin-top: 26px; direction: ltr; }
+.pin-dots i { width: 14px; height: 14px; border-radius: 50%; border: 2px solid currentColor; margin: 0 8px; opacity: .9; }
+.pin-dots i.on { background: currentColor; }
+.pin-dots.shake { animation: shake .35s; }
+@keyframes shake { 0%, 100% { transform: translateX(0); } 25% { transform: translateX(-8px); } 75% { transform: translateX(8px); } }
+.pin-pad { display: grid; grid-template-columns: repeat(3, 1fr); grid-gap: 12px; margin-top: 18px; direction: ltr; }
+.pin-pad button { height: 64px; border-radius: 18px; border: 0; font: inherit; font-size: 1.6rem; font-weight: 600; background: rgba(255, 255, 255, .14); color: inherit; }
+.pin-pad button:active { background: rgba(255, 255, 255, .3); }
+.pin-pad button .ic { width: 28px; height: 28px; }
+.pin-pad .ok { font-size: 1.05rem; }
+.sheet .pin-dots { color: var(--primary); }
+.sheet .pin-pad button { background: var(--surface2); color: var(--ink); }
+.sheet .pin-pad button:active { background: var(--surface3); }
+.sheet .pin-pad .ok { background: var(--primary); color: var(--primary-ink); }
+
+/* حقل مع زر (الهاتف + جهات الاتصال) */
+.in-row { display: flex; align-items: stretch; }
+.in-row .input { flex: 1; min-width: 0; }
+.in-btn { width: 52px; padding: 0; margin-right: 8px; flex: none; }
+.in-btn .ic { margin: 0; }
+
+/* التحديث */
+.upd { display: flex; flex-direction: column; align-items: center; text-align: center; padding: 6px 0 4px; }
+.upd-ic { display: inline-flex; width: 60px; height: 60px; border-radius: 50%; background: var(--green-bg); color: var(--green); align-items: center; justify-content: center; margin-bottom: 8px; }
+.upd b { font-size: 1.25rem; }
+.upd span { color: var(--ink3); font-size: .88rem; }
+.upd-bar { height: 10px; border-radius: 5px; margin-top: 14px; }
+.upd-msg { font-size: .86rem; margin-top: 8px; text-align: center; }

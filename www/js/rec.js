@@ -1,6 +1,7 @@
 // شيت «سجّل» (القسم 9.1): حقل نص + معاينة حيّة مع كل حرف + شرائح الاختيار + تأكيد بضغطة (لا تسجيل بلا تأكيد).
 // بعد التأكيد يُفرَّغ الحقل لأمر آخر. سجل آخر 20 أمرًا (سهم للأعلى أو شرائح «آخر الأوامر»).
-import { icon, toast, openSheet } from './ui.js';
+import { icon, toast, openSheet, confirmBox } from './ui.js';
+import * as V from './voice.js';
 import { esc, fmtNum, fmtMoney, normAr, now, toLatin } from './util.js';
 import { haptic, sfx, fxFor } from './fx.js';
 import * as store from './store.js';
@@ -179,11 +180,16 @@ function queryCard(r) {
   return '<p class="faint">اسأل مثلًا: «شكد يطلبني حسين» أو «شكد عندي ممتلئ»</p>';
 }
 
-export function recSheet(prefill) {
+const MIC_ASKED = 'gas.micAsked', VOICE_TIP = 'gas.voiceTip';
+const lsGet = (k) => { try { return localStorage.getItem(k); } catch (e) { return null; } };
+const lsSet = (k, v) => { try { localStorage.setItem(k, v); } catch (e) { /* ممتلئ */ } };
+
+export function recSheet(prefill, opts) {
+  opts = opts || {};
   const st = { text: prefill || '', r: null, pick: null, option: null, payMode: null, facPick: null, hist: -1 };
   const body =
     '<div class="rec-in"><input class="input" data-rec-input placeholder="اكتب جملة… مثل: أحمد أخذ 3" autocomplete="off" autocorrect="off" enterkeyhint="done">' +
-    `<button type="button" class="btn mic-btn" data-act="soon" aria-label="ميكروفون">${icon('mic')}</button></div>` +
+    (V.supported() ? `<button type="button" class="btn mic-btn" data-mic aria-label="تكلّم">${icon('mic')}</button>` : '') + '</div>' +
     '<div class="rec-card" data-rec-preview></div><div data-rec-chips></div>';
   const foot = `<button class="btn primary block big" data-rec-ok disabled>${icon('check')}تأكيد</button>`;
   return openSheet({
@@ -200,6 +206,7 @@ export function recSheet(prefill) {
         const text = inp.value;
         if (!text.trim()) {
           st.r = null; cur = null;
+          if (!(V.listening())) card.className = 'rec-card';
           const h = history().slice(0, 6);
           card.innerHTML = `<p class="faint">${icon('info', 's')} اكتب ما حدث كما تقوله: الاسم + ماذا أخذ أو دفع.</p>`;
           chipsBox.innerHTML = `<div class="sub-l">${h.length ? 'آخر الأوامر' : 'أمثلة'}</div><div class="chips wrap">` +
@@ -315,6 +322,80 @@ export function recSheet(prefill) {
         }
       };
 
+
+      /* ---- الإدخال الصوتي: نقرة للبدء/الإيقاف، أو اضغط مطوّلًا وتكلّم ثم اترك ---- */
+      const mic = el.querySelector('[data-mic]');
+      let heard = false;
+      const micUi = (on) => {
+        if (!mic) return;
+        mic.classList.toggle('on', on);
+        mic.innerHTML = icon(on ? 'stop' : 'mic');
+        mic.style.setProperty('--lvl', '0');
+        if (on && !inp.value.trim()) {
+          card.className = 'rec-card listen';
+          card.innerHTML = `<div class="listen-t"><span class="pulse"></span>أسمعك… قل مثلًا: «أحمد أخذ 3 ودفع 20»</div>`;
+        }
+      };
+      const startVoice = async () => {
+        if (!lsGet(MIC_ASKED)) {
+          const ok = await confirmBox({ title: 'الإدخال بالصوت', text: 'تكلّم بدل الكتابة: يحتاج التطبيق إذن الميكروفون مرة واحدة، ولا يُسجَّل شيء إلا بعد ضغطك «تأكيد».', ok: 'متابعة' });
+          if (!ok) return;
+          lsSet(MIC_ASKED, '1');
+        }
+        heard = false;
+        inp.blur();
+        try {
+          micUi(true);
+          sfx.play('mic_on'); haptic('light');
+          await V.start({
+            onPartial(t) { heard = true; inp.value = t; st.pick = null; st.option = null; draw(); },
+            onFinal(t) { heard = heard || !!t; inp.value = t; st.pick = null; st.option = null; draw(); },
+            onLevel(l) { if (mic) mic.style.setProperty('--lvl', l.toFixed(2)); },
+            onError(msg, code) {
+              toast(msg, { kind: 'err' });
+              if ((code === 2 || code === 1 || code === 'network') && !lsGet(VOICE_TIP)) {
+                lsSet(VOICE_TIP, '1');
+                setTimeout(() => toast('للعمل بلا إنترنت: إعدادات الهاتف ← Google ← الكلام ← التعرف بلا اتصال ← نزّل العربية', { ms: 9000, icon: 'info' }), 600);
+              }
+            },
+            onEnd() {
+              micUi(false);
+              sfx.play('mic_off');
+              if (!inp.value.trim()) draw();
+              else if (heard && !lsGet(VOICE_TIP)) {
+                lsSet(VOICE_TIP, '1');
+                setTimeout(() => toast('نصيحة: نزّل العربية من إعدادات Google ← الكلام ليعمل الصوت بلا إنترنت', { ms: 7000, icon: 'info' }), 1500);
+              }
+            },
+          });
+        } catch (err) {
+          micUi(false);
+          if (!inp.value.trim()) draw();
+          toast(err.code === 'DENIED' ? 'لم يُسمح بالميكروفون — فعّله من إعدادات التطبيق' : (err.message || 'تعذّر تشغيل الميكروفون'), { kind: 'err' });
+        }
+      };
+      if (mic) {
+        let downAt = 0, held = false, timer = 0;
+        mic.addEventListener('pointerdown', (e) => {
+          downAt = Date.now(); held = false;
+          if (V.listening()) return;
+          timer = setTimeout(() => { held = true; startVoice(); }, 380);
+          e.preventDefault();
+        });
+        const up = () => {
+          clearTimeout(timer);
+          if (!downAt) return;
+          const dt = Date.now() - downAt;
+          downAt = 0;
+          if (held) { V.stop(); return; } // اضغط وتكلّم: الإفلات يُنهي
+          if (dt < 380) { if (V.listening()) V.stop(); else startVoice(); }
+        };
+        mic.addEventListener('pointerup', up);
+        mic.addEventListener('pointercancel', () => { clearTimeout(timer); if (held) V.stop(); downAt = 0; });
+        mic.addEventListener('click', (e) => e.preventDefault());
+        if (opts.voice) setTimeout(startVoice, 250);
+      }
+
       inp.value = st.text;
       inp.addEventListener('input', () => { st.pick = null; st.option = null; st.payMode = null; st.facPick = null; draw(); });
       inp.addEventListener('keydown', (e) => {
@@ -356,7 +437,7 @@ export function recSheet(prefill) {
         draw();
       });
       draw();
-      setTimeout(() => inp.focus(), 60);
+      if (!opts.voice) setTimeout(() => inp.focus(), 60);
     },
   });
 }

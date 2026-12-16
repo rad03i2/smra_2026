@@ -87,5 +87,17 @@
   "dots-v": "tabler:dots-vertical",
   "tag": "tabler:tag",
   "database": "tabler:database",
-  "device": "tabler:device-mobile"
+  "device": "tabler:device-mobile",
+  "contacts": "tabler:address-book",
+  "folder": "tabler:folder",
+  "folder-check": "tabler:folder-check",
+  "bluetooth": "tabler:bluetooth",
+  "copy": "tabler:copy",
+  "lock-open": "tabler:lock-open",
+  "backspace": "tabler:backspace",
+  "cloud-down": "tabler:cloud-download",
+  "statement": "tabler:file-text",
+  "sms": "tabler:message",
+  "stop": "tabler:player-stop",
+  "receipt": "tabler:receipt"
 }

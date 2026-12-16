@@ -4,6 +4,7 @@ import { esc, fmtNum, fmtMoney, dayKey, now, toLatin, fmtDay, fmtDate, fmtTime, 
 import { haptic, sfx } from './fx.js';
 import * as store from './store.js';
 import * as M from './model.js';
+import * as SH from './share.js';
 
 const q = (el, s) => el.querySelector(s);
 const TYPES = [['home', 'بيت'], ['shop', 'محل'], ['restaurant', 'مطعم'], ['other', 'أخرى']];
@@ -23,7 +24,8 @@ export function customerForm(o) {
   const money = (name, label, v, hint) => `<div class="field"><label>${label}</label><input class="input money" name="${name}" data-money inputmode="numeric" autocomplete="off" value="${v || ''}" placeholder="${hint || 'اختياري'}"></div>`;
   const body =
     `<div class="field"><label>الاسم *</label><input class="input" name="name" value="${esc(st.name)}" placeholder="مثلًا: أحمد محمود" autocomplete="off"><div class="line" data-dup></div></div>` +
-    `<div class="field"><label>الهاتف</label><input class="input ltr-in" name="phone" type="tel" inputmode="tel" value="${esc(st.phone)}" placeholder="07xx xxx xxxx" autocomplete="off"></div>` +
+    `<div class="field"><label>الهاتف</label><div class="in-row"><input class="input ltr-in" name="phone" type="tel" inputmode="tel" value="${esc(st.phone)}" placeholder="07xx xxx xxxx" autocomplete="off">` +
+    (SH.has('Contacts') ? `<button type="button" class="btn in-btn" data-contact aria-label="من جهات الاتصال">${icon('contacts')}</button>` : '') + '</div></div>' +
     '<div class="field"><label>المنطقة</label><div class="chips wrap" data-regs>' +
     `<button type="button" class="chip" data-reg="">بلا منطقة</button>` +
     regs.map((r) => `<button type="button" class="chip" data-reg="${r.id}">${esc(r.name)}</button>`).join('') +
@@ -51,8 +53,17 @@ export function customerForm(o) {
         Array.prototype.forEach.call(el.querySelectorAll('[data-type]'), (b) => b.classList.toggle('on', b.getAttribute('data-type') === st.type));
       };
       el.addEventListener('click', (e) => {
-        const t = e.target.closest('[data-reg],[data-reg-new],[data-type],[data-pin],[data-adv-t],[data-save]');
+        const t = e.target.closest('[data-reg],[data-reg-new],[data-type],[data-pin],[data-adv-t],[data-save],[data-contact]');
         if (!t) return;
+        if (t.hasAttribute('data-contact')) {
+          SH.pickContact().then((r) => {
+            if (!r) return;
+            q(el, '[name=phone]').value = toLatin(r.phone || '').replace(/[^\d+]/g, '');
+            const n = q(el, '[name=name]');
+            if (!n.value.trim() && r.name) { n.value = r.name; n.dispatchEvent(new Event('input')); }
+          }).catch((err) => toast('تعذّر: ' + (err.message || err), { kind: 'err' }));
+          return;
+        }
         if (t.hasAttribute('data-reg')) { st.regionId = t.getAttribute('data-reg'); st.newRegion = false; }
         else if (t.hasAttribute('data-reg-new')) { st.newRegion = true; setTimeout(() => q(el, '[name=newRegion]').focus(), 30); }
         else if (t.hasAttribute('data-type')) st.type = t.getAttribute('data-type');

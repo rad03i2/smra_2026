@@ -34,25 +34,51 @@ if [ -f "$ROOT/www/sounds/notify.wav" ]; then
   cp "$ROOT/www/sounds/notify.wav" "$RES/raw/gas_notify.wav"
 fi
 
-# 3) AndroidManifest: الأذونات + adjustResize
-PERMS="INTERNET VIBRATE POST_NOTIFICATIONS RECEIVE_BOOT_COMPLETED WAKE_LOCK SCHEDULE_EXACT_ALARM USE_EXACT_ALARM REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" PKG="$APP_ID" node - "$APP/src/main/AndroidManifest.xml" <<'NODE'
+# 3) AndroidManifest: الأذونات + adjustResize + <queries> (واتساب، التعرف على الكلام، SMS)
+#    «اسم:رقم» = maxSdkVersion (أذونات البلوتوث القديمة حتى أندرويد 11 فقط)
+PERMS="INTERNET VIBRATE POST_NOTIFICATIONS RECEIVE_BOOT_COMPLETED WAKE_LOCK SCHEDULE_EXACT_ALARM USE_EXACT_ALARM REQUEST_IGNORE_BATTERY_OPTIMIZATIONS RECORD_AUDIO READ_CONTACTS WRITE_CONTACTS BLUETOOTH:30 BLUETOOTH_ADMIN:30 BLUETOOTH_CONNECT REQUEST_INSTALL_PACKAGES" PKG="$APP_ID" node - "$APP/src/main/AndroidManifest.xml" <<'NODE'
 const fs = require('fs');
 const f = process.argv[2];
 let x = fs.readFileSync(f, 'utf8');
 for (const p of process.env.PERMS.split(/\s+/).filter(Boolean)) {
-  const tag = `<uses-permission android:name="android.permission.${p}" />`;
-  if (!x.includes(`android.permission.${p}"`)) x = x.replace('</manifest>', `    ${tag}\n</manifest>`);
+  const [name, max] = p.split(':');
+  const tag = `<uses-permission android:name="android.permission.${name}"${max ? ` android:maxSdkVersion="${max}"` : ''} />`;
+  if (!x.includes(`android.permission.${name}"`)) x = x.replace('</manifest>', `    ${tag}\n</manifest>`);
 }
 if (!x.includes('windowSoftInputMode')) {
   x = x.replace('android:name=".MainActivity"', 'android:name=".MainActivity"\n            android:windowSoftInputMode="adjustResize"');
 }
+if (!x.includes('<queries>')) {
+  x = x.replace('<application', `<queries>
+        <package android:name="com.whatsapp" />
+        <package android:name="com.whatsapp.w4b" />
+        <intent><action android:name="android.speech.RecognitionService" /></intent>
+        <intent><action android:name="android.intent.action.SENDTO" /><data android:scheme="smsto" /></intent>
+        <intent><action android:name="android.intent.action.VIEW" /><data android:scheme="https" /></intent>
+    </queries>
+
+    <application`);
+}
 fs.writeFileSync(f, x);
 NODE
+
+# مكتبة BiometricPrompt (القفل بالبصمة/رمز الهاتف)
+if ! grep -q "androidx.biometric" "$APP/build.gradle"; then
+  printf '\n// --- مضاف بـ scripts/patch-android.sh: القفل بالبصمة ---\ndependencies {\n    implementation "androidx.biometric:biometric:1.1.0"\n}\n' >> "$APP/build.gradle"
+fi
 
 # 4) رقم الإصدار = رقم البناء
 GRADLE="$APP/build.gradle"
 if [ -n "${BUILD_NUMBER:-}" ]; then
   sed -i -E "s/versionCode [0-9]+/versionCode ${BUILD_NUMBER}/; s/versionName \"[^\"]*\"/versionName \"${BUILD_NUMBER}\"/" "$GRADLE"
+fi
+
+# معلومات البناء للتطبيق (التحديث داخل التطبيق يحذّر إن كانت النسخة المثبّتة تجريبية بمفتاح مؤقت)
+PUB="$APP/src/main/assets/public"
+if [ -d "$PUB" ]; then
+  SIGNED=false
+  case "${SIGN_MODE:-}" in secret|created|stored) SIGNED=true ;; esac
+  printf '{"build":%s,"signed":%s}\n' "${BUILD_NUMBER:-0}" "$SIGNED" > "$PUB/build-info.json"
 fi
 
 # 5) التوقيع بمفتاح ثابت (بدونه يرفض أندرويد التحديث فوق النسخة القديمة)

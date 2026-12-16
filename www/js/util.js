@@ -225,3 +225,17 @@ export function debounce(fn, ms) {
     t = setTimeout(() => fn.apply(self, args), ms);
   };
 }
+
+/** أي صيغة رقم عراقي (07…، +964، 00964، أرقام هندية، مسافات) ← 9647XXXXXXXXX، وإلا '' (القسم 18.2).
+ *  الرقم الدولي غير العراقي (+ أو 00) يُعاد بأرقامه كما هو. */
+export function iqPhone(raw) {
+  const s = toLatin(String(raw || '')).trim();
+  let d = s.replace(/\D/g, '');
+  if (!d) return '';
+  const intl = s.charAt(0) === '+' || d.indexOf('00') === 0;
+  if (d.indexOf('00') === 0) d = d.slice(2);
+  if (d.indexOf('964') === 0) d = d.slice(3);
+  else if (intl) return d.length >= 8 && d.length <= 15 ? d : '';
+  if (d.charAt(0) === '0') d = d.slice(1);
+  return d.length === 10 && d.charAt(0) === '7' ? '964' + d : '';
+}

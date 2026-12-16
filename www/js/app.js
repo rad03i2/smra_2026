@@ -5,6 +5,7 @@ import { icon, toast } from './ui.js';
 import { esc } from './util.js';
 import { ROUTES } from './views.js';
 import { ROUTES2 } from './views2.js';
+import { ROUTES3 } from './views3.js';
 import * as N from './notify.js';
 import { bindForms, actions, forms } from './forms.js';
 import * as util from './util.js';
@@ -15,8 +16,16 @@ import * as parser from './parser.js';
 import * as sheets from './sheets.js';
 import * as BK from './backup.js';
 import * as BC from './backup-core.js';
+import * as LK from './lock.js';
+import * as UP from './update.js';
+import * as PR from './print.js';
+import * as SH from './share.js';
+import * as V from './voice.js';
+import * as RC from './receipt.js';
+import * as S3 from './sheets3.js';
 
 Object.keys(ROUTES2).forEach((k) => { ROUTES[k] = ROUTES2[k]; });
+Object.keys(ROUTES3).forEach((k) => { ROUTES[k] = ROUTES3[k]; });
 const $ = (id) => document.getElementById(id);
 const html = document.documentElement;
 const Cap = window.Capacitor || null;
@@ -67,6 +76,10 @@ function back() {
 
 let exitArmed = 0;
 function onBackButton() {
+  if (LK.isLocked()) {
+    if (Plugins.App && Plugins.App.minimizeApp) Plugins.App.minimizeApp().catch(() => {});
+    return;
+  }
   if (back()) return;
   const t = Date.now();
   if (t - exitArmed < 2000 && Plugins.App) {
@@ -115,7 +128,8 @@ function topbar(v, r) {
   const backBtn = v.back || ROOTS.indexOf(r.name) < 0
     ? `<button class="tb-btn" data-act="nav-back" aria-label="رجوع">${icon('arrow-right')}</button>` : '';
   const tools = v.tools != null ? v.tools : v.back || v.bare ? '' :
-    `<button class="tb-btn" data-act="soon" aria-label="بحث شامل">${icon('search')}</button>` +
+    (r.name === 'home' ? `<button class="tb-btn" data-act="hide-amt" aria-label="إخفاء المبالغ">${icon(store.getSettings().hideAmounts ? 'eye-off' : 'eye')}</button>` : '') +
+    `<button class="tb-btn" data-act="search" aria-label="بحث شامل">${icon('search')}</button>` +
     bellBtn();
   $('top').innerHTML = `<div class="topbar">${v.bare ? '<span style="width:8px"></span>' : backBtn}<div class="title">${esc(v.title || '')}</div>${tools}</div>`;
 }
@@ -168,6 +182,7 @@ function applyTheme() {
   if (t === 'auto') t = mq && mq.matches ? 'dark' : 'light';
   html.setAttribute('data-theme', t);
   html.setAttribute('data-fs', String(s.fs || 1));
+  html.classList.toggle('hide-amt', !!s.hideAmounts);
   const meta = document.querySelector('meta[name=theme-color]');
   if (meta) meta.setAttribute('content', '#065f46');
   if (Plugins.Droid) {
@@ -200,6 +215,7 @@ async function boot() {
   initFx();
   bindForms(ctx);
   await Promise.all([store.open(), ui.loadSprite()]);
+  LK.initLock(ctx);
   store.on(() => schedule(true));
   applyTheme();
   window.addEventListener('hashchange', () => schedule());
@@ -209,9 +225,13 @@ async function boot() {
   // النسخة اليومية الداخلية بعد استقرار الواجهة
   setTimeout(() => { BK.autoDaily().catch((e) => console.warn('backup', e)); }, 2500);
   N.initNotify(ctx);
+  PR.initPrint();
+  UP.initUpdate(ctx);
 
   if (Plugins.App) {
     Plugins.App.addListener('backButton', onBackButton);
+    // عند الخروج: النسخة اليومية إن لم تُؤخذ اليوم (+ المجلد الخارجي)
+    Plugins.App.addListener('pause', () => { BK.autoDaily().catch(() => {}); });
     Plugins.App.getInfo().then((i) => {
       ctx.appInfo = { build: i.build, version: i.version };
       schedule(true);
@@ -224,7 +244,7 @@ async function boot() {
 }
 
 // للاختبار (Playwright): البذر السريع والتحقق من الأرقام
-window.__app = { store, ui, util, ctx, actions, forms, isNative, M, calc, parser, sheets, BK, BC, sfx, N };
+window.__app = { store, ui, util, ctx, actions, forms, isNative, M, calc, parser, sheets, BK, BC, sfx, N, LK, UP, PR, SH, V, RC, S3 };
 
 boot().catch((e) => {
   console.error(e);

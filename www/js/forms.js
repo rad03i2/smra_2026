@@ -12,6 +12,7 @@ import { CUST_SORTS, LIVE } from './views.js';
 import { reportCsv } from './views2.js';
 import * as N from './notify.js';
 import * as BK from './backup.js';
+import { actions3, custMenuItems } from './forms3.js';
 
 /* ---------------- قائمة خيارات صغيرة ---------------- */
 // items = [{ icon, label, sub?, cls?, on?, fn }]
@@ -131,6 +132,7 @@ export const actions = {
     if (!c) return;
     menuSheet(c.name, [
       { icon: 'edit', c: 'c-blue', label: 'تعديل البيانات', sub: 'الاسم، الهاتف، المنطقة، السعر الخاص', fn() { customerForm({ id }); } },
+      ...custMenuItems(id),
       { icon: c.pinned ? 'star' : 'star-fill', c: 'c-amber', label: c.pinned ? 'إلغاء «مهم»' : 'تعليمه زبونًا مهمًا', async fn() { await M.saveCustomer({ id, pinned: !c.pinned }); } },
       { icon: 'trash', c: 'c-red', cls: 't-red', label: 'حذف الزبون', sub: 'يمكن التراجع أو الاسترجاع من السلة', fn() { confirmDeleteCustomer(id, () => ctx.go('#/customers')); } },
     ]);
@@ -381,6 +383,8 @@ async function finishWelcome(st) {
 }
 
 /* ---------------- النماذج ---------------- */
+Object.keys(actions3).forEach((k) => { actions[k] = actions3[k]; });
+
 export const forms = {
   async welcome(data, form, ctx) {
     const st = ctx.state('welcome');

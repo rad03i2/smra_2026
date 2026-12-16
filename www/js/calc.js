@@ -31,11 +31,17 @@ export function effect(m) {
     case 'damage': if (m.fromAF) x.AF = -(n + e); else { x.F = -n; x.E = -e; } break; // fromAF: رفضها المعمل (تالفة عنده)
     case 'expense': case 'cash_out': x.CASH = -a; break;
     case 'cash_in': x.CASH = a; break;
+    // transfer: نقل بين السيارة والمخزن — لا أثر على المجاميع (انظر locMove)
     default: break;
   }
   if (m.opening) { x.F = 0; x.E = 0; x.CASH = 0; }
   return x;
 }
+
+/** المواقع (المرحلة 4): السيارة car (الافتراضي) والمخزن wh */
+export const LOCS = ['car', 'wh'];
+const locOf = (v) => (v === 'wh' ? 'wh' : 'car');
+function newT() { return { F: 0, E: 0, AF: 0, H: 0, car: { F: 0, E: 0 }, wh: { F: 0, E: 0 } }; }
 
 const SALE_KINDS = { sale: 1, sale_noempty: 1 };
 export const isSale = (k) => !!SALE_KINDS[k];
@@ -77,19 +83,24 @@ export function compute(data, opts) {
   const fac = {};
   (data.customers || []).forEach((c) => {
     cust[c.id] = {
-      id: c.id, B: 0, H: 0, lastAt: 0, lastSaleAt: 0, lastPayAt: 0, lastPayAmount: 0,
+      id: c.id, B: 0, H: 0, Ht: {}, lastAt: 0, lastSaleAt: 0, lastPayAt: 0, lastPayAmount: 0,
       saleCount: 0, qty: 0, qtyMonth: 0, salesAmount: 0, moveCount: 0,
       lots: [], head: 0, cr: 0, saleDays: [], saleQtys: [],
     };
   });
   (data.factories || []).forEach((f) => {
-    fac[f.id] = { id: f.id, FB: 0, AF: 0, sent: 0, recv: 0, swapped: 0, rejected: 0, paid: 0, lastAt: 0, recvMonth: 0, quota: i(f.quota) };
+    fac[f.id] = { id: f.id, FB: 0, AF: 0, AFt: {}, sent: 0, recv: 0, swapped: 0, rejected: 0, paid: 0, lastAt: 0, recvMonth: 0, quota: i(f.quota) };
   });
   const ord = {};
   (data.orders || []).forEach((o) => { if (!o.deleted) ord[o.id] = { id: o.id, qty: i(o.qty), received: 0 }; });
 
   const moves = (data.movements || []).filter((m) => !m.deleted).sort(byTime);
   const tot = { F: 0, E: 0, AF: 0, H: 0, CASH: 0, AFfree: 0, fbFree: 0 };
+  // الأنواع: الحركة بلا typeId تُحسب على النوع الافتراضي
+  const defT = s.defaultTypeId || ((data.cylTypes || []).filter((t) => !t.deleted)[0] || {}).id || '';
+  const types = {};
+  (data.cylTypes || []).forEach((t) => { if (!t.deleted) types[t.id] = newT(); });
+  const T = (id) => types[id || defT] || (types[id || defT] = newT());
   const days = {};
   const after = {}; // رصيد الزبون/المعمل بعد كل حركة (للسجل الزمني ككشف البنك)
   const orphans = [];
@@ -115,6 +126,17 @@ export function compute(data, opts) {
     live.push(m);
     const x = effect(m);
     tot.F += x.F; tot.E += x.E; tot.AF += x.AF; tot.H += x.H; tot.CASH += x.CASH;
+    const tid = m.typeId || defT;
+    const ty = T(tid);
+    ty.F += x.F; ty.E += x.E; ty.AF += x.AF; ty.H += x.H;
+    if (m.kind === 'transfer') {
+      const from = locOf(m.from), to = m.to ? locOf(m.to) : (from === 'car' ? 'wh' : 'car');
+      const n = i(m.full), e = i(m.empty);
+      ty[from].F -= n; ty[from].E -= e; ty[to].F += n; ty[to].E += e;
+    } else if (x.F || x.E) {
+      const L = ty[locOf(m.loc)];
+      L.F += x.F; L.E += x.E;
+    }
     if (m.kind === 'purchase' || m.kind === 'damage' || m.kind === 'adjust' || m.opening) {
       ownedDelta += x.F + x.E + x.AF + x.H;
     }
@@ -124,6 +146,7 @@ export function compute(data, opts) {
       const c = cust[m.customerId];
       const b0 = c.B;
       c.B += x.B; c.H += x.H; c.moveCount++;
+      if (x.H) c.Ht[tid] = (c.Ht[tid] || 0) + x.H;
       // «دين جديد» = ما زاد فعلًا في الدين الموجب (البيع المخصوم من رصيده الدائن ليس دينًا جديدًا)
       debtInc = Math.max(0, Math.max(0, c.B) - Math.max(0, b0));
       if (m.at > c.lastAt) c.lastAt = m.at;
@@ -144,6 +167,7 @@ export function compute(data, opts) {
     if (m.factoryId) {
       const f = fac[m.factoryId];
       f.FB += x.FB; f.AF += x.AF;
+      if (x.AF) f.AFt[tid] = (f.AFt[tid] || 0) + x.AF;
       if (m.kind === 'fac_send' && !m.opening) f.sent += i(m.empty);
       if (m.kind === 'fac_recv') f.recv += i(m.full);
       if (m.kind === 'fac_swap') f.swapped += i(m.full);
@@ -196,6 +220,11 @@ export function compute(data, opts) {
   });
 
   const op = s.stockOpening || {};
+  // الرصيد الافتتاحي للنوع الافتراضي في السيارة
+  const t0 = T(s.stockOpeningType || defT);
+  t0.F += i(op.full); t0.E += i(op.empty); t0.car.F += i(op.full); t0.car.E += i(op.empty);
+  const locs = { car: { F: 0, E: 0 }, wh: { F: 0, E: 0 } };
+  Object.keys(types).forEach((id) => { LOCS.forEach((l) => { locs[l].F += types[id][l].F; locs[l].E += types[id][l].E; }); });
   const F = i(op.full) + tot.F;
   const E = i(op.empty) + tot.E;
   const AF = tot.AF;
@@ -220,6 +249,7 @@ export function compute(data, opts) {
     facDebt, facCredit,
     net: debtTotal - creditTotal - facDebt + facCredit + cash,
     cust, fac, ord, list, days, today, after, issues, orphans,
+    types, locs, defT,
     moves: live, // الحركات المحسوبة مرتبة زمنيًا
   };
 }
@@ -312,8 +342,10 @@ export function priceFor(prices, o) {
   const c = o.customer;
   const typeId = o.typeId;
   const f = typeId ? (p) => !p.typeId || p.typeId === typeId : null;
-  if (!o.noEmpty && c && c.specialPrice > 0) return { price: c.specialPrice, source: 'special' };
-  const ap = activePeriod(prices, o.day, f, true);
+  // السعر الخاص للزبون يخص النوع الافتراضي فقط (o.defT)
+  const special = !o.defT || !typeId || typeId === o.defT;
+  if (!o.noEmpty && special && c && c.specialPrice > 0) return { price: c.specialPrice, source: 'special' };
+  const ap = (typeId && activePeriod(prices, o.day, (p) => p.typeId === typeId, true)) || activePeriod(prices, o.day, f, true);
   if (!ap) return { price: null, source: null };
   const p = ap.period;
   if (o.noEmpty) {
@@ -328,12 +360,19 @@ export function priceFor(prices, o) {
 /** تكلفة التعبئة (6.4) لقطة للربح: سعر المعمل المحدد ← السعر العام ← null */
 export function costFor(fillPrices, o) {
   const day = o.day;
-  if (o.factoryId) {
-    const a = activePeriod(fillPrices, day, (p) => p.factoryId === o.factoryId, true);
-    if (a) return a.period.price;
+  const tid = o.typeId;
+  // النوع: سعر تعبئة النوع نفسه أولًا، ثم بلا نوع، ثم (للنوع الافتراضي فقط) أي سعر
+  const okT = (p, strict) => !tid || p.typeId === tid || (!strict && !p.typeId);
+  for (let pass = 0; pass < 2; pass++) {
+    const strict = pass === 0;
+    if (o.factoryId) {
+      const a = activePeriod(fillPrices, day, (p) => p.factoryId === o.factoryId && okT(p, strict), true);
+      if (a) return a.period.price;
+    }
+    const g = activePeriod(fillPrices, day, (p) => !p.factoryId && okT(p, strict), true);
+    if (g) return g.period.price;
   }
-  const g = activePeriod(fillPrices, day, (p) => !p.factoryId, true);
-  if (g) return g.period.price;
+  if (tid && o.defT && tid !== o.defT) return null;
   const any = activePeriod(fillPrices, day, null, true);
   return any ? any.period.price : null;
 }

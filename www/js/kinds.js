@@ -21,7 +21,9 @@ export const KIND = {
   expense: { label: 'مصروف', icon: 'expense', c: 'c-red' },
   cash_in: { label: 'إيداع نقد', icon: 'wallet', c: 'c-green' },
   cash_out: { label: 'سحب نقد', icon: 'wallet', c: 'c-amber' },
+  transfer: { label: 'نقل سيارة/مخزن', icon: 'transfer', c: 'c-blue' },
 };
+const LOCN = { car: 'السيارة', wh: 'المخزن' };
 export const kindOf = (k) => KIND[k] || { label: k, icon: 'info', c: 'c-gray' };
 
 // المثنى بالياء (قنينتين/قشرتين): الأطبع في الكلام العراقي وصحيح في موضع المفعول
@@ -78,6 +80,12 @@ export function describe(m, who) {
     case 'expense': return `مصروف ${fmtMoney(a)}${m.note ? ' — ' + m.note : ''}`;
     case 'cash_in': return `إيداع ${fmtMoney(a)}`;
     case 'cash_out': return `سحب ${fmtMoney(a)}`;
+    case 'transfer': {
+      const fr = m.from === 'wh' ? 'wh' : 'car';
+      const t = m.to ? (m.to === 'wh' ? 'wh' : 'car') : (fr === 'car' ? 'wh' : 'car');
+      const what = [n ? bottles(n) + ' ممتلئة' : '', e ? empties(e) : ''].filter(Boolean).join(' و');
+      return `${t === 'car' ? 'تحميل' : 'تنزيل'} ${what || 'لا شيء'} من ${LOCN[fr]} إلى ${LOCN[t]}`;
+    }
     default: return m.kind;
   }
 }
@@ -105,5 +113,5 @@ export const GROUPS = [
   ['money', 'تسديد ودين', ['payment', 'debt', 'credit', 'refund']],
   ['empty', 'قشر', ['empty_return', 'empty_lend']],
   ['fac', 'المعامل', ['fac_send', 'fac_recv', 'fac_swap', 'fac_pay', 'fac_debt']],
-  ['other', 'أخرى', ['purchase', 'adjust', 'damage', 'expense', 'cash_in', 'cash_out']],
+  ['other', 'أخرى', ['purchase', 'adjust', 'damage', 'expense', 'cash_in', 'cash_out', 'transfer']],
 ];

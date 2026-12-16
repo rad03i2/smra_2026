@@ -70,13 +70,17 @@ export function plan(r, st) {
   const H0 = custId ? M.cstat(custId).H : 0;
   const mv = { kind: intent, at, source: 'command' };
   if (custId) mv.customerId = custId;
+  // نوع القنينة: من الجملة («صناعية») أو الافتراضي
+  const tid = r.typeId || M.typeId();
+  const tName = M.multi() ? ` <span class="chip xs">${esc(M.typeName(tid, true))}</span>` : '';
+  if (!/^(payment|debt|credit|refund|expense|fac_pay|fac_debt)$/.test(intent)) mv.typeId = tid;
   out.mv = mv;
   switch (intent) {
     case 'sale': case 'sale_noempty': {
       const qty = st.option === 'sale_noempty' ? (r.qty || 1) : r.qty;
       if (!qty) { out.missing.push('qty'); break; }
       const noE = intent === 'sale_noempty';
-      const pr = M.priceNow(cust, at, noE);
+      const pr = M.priceNow(cust, at, noE, tid);
       const unit = r.unitPrice || pr.price;
       const total = r.amount || (unit ? unit * qty : 0);
       if (!total) out.missing.push('price');
@@ -86,9 +90,9 @@ export function plan(r, st) {
       let paid = mode === 'debt' ? 0 : (mode === 'partial' ? Math.min(r.paid || 0, total || r.paid || 0) : Math.max(0, total - credit));
       if (mode === 'partial' && r.paid > total && total) paid = r.paid;
       Object.assign(mv, { full: qty, empty: e, unitPrice: unit || 0, amount: total, paid });
-      const cost = M.costNow(at);
+      const cost = M.costNow(at, null, tid);
       if (cost != null) mv.unitCost = cost;
-      out.lines.push(`${esc(bottles(qty))}${unit ? ` × ${fmtNum(unit)}` : ''} = <b>${total ? fmtMoney(total) : '؟'}</b>`);
+      out.lines.push(`${esc(bottles(qty))}${tName}${unit ? ` × ${fmtNum(unit)}` : ''} = <b>${total ? fmtMoney(total) : '؟'}</b>`);
       const held = qty - e;
       out.lines.push((noE ? '<span class="t-amber">بلا قشر — أمانة ' + qty + '</span>' : `قشر مستلم: ${fmtNum(e)}${held > 0 ? ` <span class="t-amber">(${held} أمانة)</span>` : (held < 0 ? ` <span class="t-blue">(يرجّع ${-held} أمانة)</span>` : '')}`) +
         ` · الدفع: <button type="button" class="chip xs on" data-paymode>${mode === 'debt' ? 'دين كامل' : (mode === 'partial' ? 'دفع ' + fmtNum(paid) : 'دفع كامل')} ⇄</button>`);
@@ -102,7 +106,7 @@ export function plan(r, st) {
       const n = st.option ? (r.qty || r.empties || 1) : (r.empties || 1);
       mv.empty = n;
       const after = intent === 'empty_return' ? H0 - n : H0 + n;
-      out.lines.push(`${esc(emptiesW(n))} · أمانته بعدها <b>${fmtNum(after)}</b>`);
+      out.lines.push(`${esc(emptiesW(n))}${tName} · أمانته بعدها <b>${fmtNum(after)}</b>`);
       break;
     }
     case 'payment': case 'debt': case 'credit': case 'refund': {
@@ -131,11 +135,11 @@ export function plan(r, st) {
       else if (intent === 'fac_pay' || intent === 'fac_debt') { if (!r.amount) out.missing.push('amount'); mv.amount = r.amount; out.lines.push(`<b>${fmtMoney(r.amount || 0)}</b>`); }
       else {
         if (!r.qty) { out.missing.push('qty'); break; }
-        const unit = r.unitPrice || M.costNow(at, mv.factoryId);
+        const unit = r.unitPrice || M.costNow(at, mv.factoryId, tid);
         if (!unit) out.missing.push('price');
         Object.assign(mv, { full: r.qty, unitPrice: unit || 0, amount: (unit || 0) * r.qty, paid: r.paid || 0 });
         if (intent === 'fac_swap') mv.empty = r.qty;
-        out.lines.push(`${esc(bottles(r.qty))}${unit ? ` × ${fmtNum(unit)} = <b>${fmtMoney(unit * r.qty)}</b>` : ''}${r.paid ? ` · دفعت ${fmtNum(r.paid)}` : ''}`);
+        out.lines.push(`${esc(bottles(r.qty))}${tName}${unit ? ` × ${fmtNum(unit)} = <b>${fmtMoney(unit * r.qty)}</b>` : ''}${r.paid ? ` · دفعت ${fmtNum(r.paid)}` : ''}`);
       }
       break;
     }

@@ -1,6 +1,6 @@
-// اختبارات تكامل المراحل 0 و1 و2 و3 بـ Playwright (chromium) على هاتف 390×844 وتابلت.
+// اختبارات تكامل المراحل 0 و1 و2 و3 و4 بـ Playwright (chromium) على هاتف 390×844 وتابلت.
 // تشغيل: npm run e2e   (يشغّل خادمًا ثابتًا لـ www بنفسه). اللقطات في tests/e2e/shots/ (غير مرفوعة).
-// متغيرات: SHOTS_DIR لمجلد اللقطات، DSF لكثافة الشاشة (افتراضيًا 2).
+// متغيرات: SHOTS_DIR لمجلد اللقطات، DSF لكثافة الشاشة (افتراضيًا 2)، ONLY=3,4 لمراحل بعينها.
 import { createRequire } from 'node:module';
 import { createServer } from 'node:http';
 import { readFile, mkdir } from 'node:fs/promises';
@@ -9,6 +9,7 @@ import { fileURLToPath } from 'node:url';
 import assert from 'node:assert/strict';
 import { phase2 } from './phase2.mjs';
 import { phase3 } from './phase3.mjs';
+import { phase4 } from './phase4.mjs';
 
 const require = createRequire(import.meta.url);
 let chromium;
@@ -43,7 +44,11 @@ function serve() {
 }
 
 const results = [];
+// ONLY=3,4 يشغّل مراحل بعينها فقط (1، 2، 3، 4، t للتابلت)
+const ONLY = process.env.ONLY ? process.env.ONLY.split(',') : null;
+let PH = '1';
 async function step(name, fn) {
+  if (ONLY && ONLY.indexOf(PH) < 0) return;
   try {
     await fn();
     results.push(['✔', name]);
@@ -533,11 +538,18 @@ async function main() {
   });
 
   /* ================= المرحلة 2 ================= */
+  PH = '2';
   await phase2({ browser, base, step, newPage, seed, ixv, shot, sheetOpen, sheetGone, nav });
 
   /* ================= المرحلة 3 ================= */
+  PH = '3';
   await phase3({ browser, base, step, newPage, seed, ixv, shot, sheetOpen, sheetGone, nav });
 
+  /* ================= المرحلة 4 ================= */
+  PH = '4';
+  await phase4({ browser, base, step, newPage, seed, ixv, shot, sheetOpen, sheetGone, nav });
+
+  PH = 't';
   await step('تابلت أفقي 1280×800: الشريط يصير عمودًا جانبيًا', async () => {
     const p = await newPage(browser, base, { viewport: { width: 1280, height: 800 }, isMobile: false, hasTouch: true, seed: true });
     const box = await p.locator('#tabs').boundingBox();

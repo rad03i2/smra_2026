@@ -6,6 +6,7 @@ import { esc } from './util.js';
 import { ROUTES } from './views.js';
 import { ROUTES2 } from './views2.js';
 import { ROUTES3 } from './views3.js';
+import { ROUTES4 } from './views4.js';
 import * as N from './notify.js';
 import { bindForms, actions, forms } from './forms.js';
 import * as util from './util.js';
@@ -26,6 +27,7 @@ import * as S3 from './sheets3.js';
 
 Object.keys(ROUTES2).forEach((k) => { ROUTES[k] = ROUTES2[k]; });
 Object.keys(ROUTES3).forEach((k) => { ROUTES[k] = ROUTES3[k]; });
+Object.keys(ROUTES4).forEach((k) => { ROUTES[k] = ROUTES4[k]; });
 const $ = (id) => document.getElementById(id);
 const html = document.documentElement;
 const Cap = window.Capacitor || null;
@@ -55,6 +57,9 @@ function go(path, opts) {
   if (path === cur) return;
   saveScroll();
   const name = path.replace(/^#\/?/, '').split('/')[0] || 'home';
+  // على التابلت العريض: التنقل بين تفاصيل زبون وآخر لا يكدّس (القائمة ظاهرة بجانبها)
+  const curName = cur.replace(/^#\/?/, '').split('/')[0];
+  if (WIDE && WIDE.matches && MASTER[name] && curName === name) opts = Object.assign({}, opts, { replace: true });
   if (ROOTS.indexOf(name) >= 0) stack.length = 0; // التبويبات الرئيسية لا تكدّس
   else if (!opts.replace) stack.push(cur);
   location.replace(path);
@@ -162,7 +167,14 @@ function render() {
   topbar(v, r);
   html.classList.toggle('bare', !!v.bare);
   const view = $('view');
-  view.innerHTML = `<div class="wrap${changed ? ' page-in' : ''}">${v.html}</div>`;
+  // التابلت العريض (المرحلة 4): القائمة بجانب التفاصيل للزبائن والمعامل
+  const split = wideSplit(r, v);
+  view.innerHTML = split
+    ? `<div class="wrap wide${changed ? ' page-in' : ''}"><div class="split"><aside class="pane-list">${split.list}</aside><div class="pane-main">${split.main}</div></div></div>`
+    : `<div class="wrap${v.wide ? ' wide' : ''}${changed ? ' page-in' : ''}">${v.html}</div>`;
+  if (split && split.sel) {
+    Array.prototype.forEach.call(view.querySelectorAll('.pane-list [data-href="' + split.sel + '"]'), (el) => el.classList.add('sel'));
+  }
   ui.hydrateMoney(view);
   Array.prototype.forEach.call(document.querySelectorAll('#tabs [data-tab]'), (b) => {
     b.classList.toggle('on', b.getAttribute('data-tab') === v.tab);
@@ -172,6 +184,27 @@ function render() {
     const s = viewState['scroll:' + r.key];
     window.scrollTo(0, s ? s.y : 0);
   }
+}
+
+/* ---------------- التابلت العريض: قائمة + تفاصيل ---------------- */
+const WIDE = window.matchMedia ? window.matchMedia('(min-width: 1100px)') : null;
+const MASTER = { customer: 'customers', factory: 'factories' };
+function wideSplit(r, v) {
+  if (!WIDE || !WIDE.matches || v.bare) return null;
+  const master = MASTER[r.name] || ((r.name === 'customers' || r.name === 'factories') ? r.name : null);
+  if (!master || !ROUTES[master]) return null;
+  if (r.name === master) {
+    const what = master === 'customers' ? 'زبونًا' : 'معملًا';
+    return { list: v.html, main: `<div class="card pane-empty">${icon(master === 'customers' ? 'users' : 'factory')}<b>اختر ${what} من القائمة</b><span>تظهر تفاصيله هنا</span></div>` };
+  }
+  let m;
+  try { m = ROUTES[master]([], ctx); } catch (e) { return null; }
+  return { list: m.html, main: v.html, sel: '#/' + r.name + '/' + (r.params[0] || '') };
+}
+if (WIDE) {
+  const onWide = () => schedule();
+  if (WIDE.addEventListener) WIDE.addEventListener('change', onWide);
+  else if (WIDE.addListener) WIDE.addListener(onWide);
 }
 
 /* ---------------- الثيم وأشرطة النظام ---------------- */

@@ -837,3 +837,38 @@ html.locked body { background: #065f46; }
 .upd span { color: var(--ink3); font-size: .88rem; }
 .upd-bar { height: 10px; border-radius: 5px; margin-top: 14px; }
 .upd-msg { font-size: .86rem; margin-top: 8px; text-align: center; }
+
+/* ---------- المرحلة 4: شاشة التحديث ---------- */
+.upd-res { margin-top: 12px; display: flex; align-items: center; }
+.upd-res > .ri { margin-left: 12px; }
+.upd-res.new { display: block; }
+.upd-res.new .btn { margin-top: 12px; }
+.spin svg { animation: spin 1s linear infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }
+.upd-steps p { margin: 0 0 10px; font-size: .9rem; color: var(--ink2); }
+.upd-steps ol { margin: 0; padding: 0 20px 0 0; }
+.upd-steps li { margin-bottom: 12px; font-size: .9rem; }
+.upd-steps li b { display: block; margin-bottom: 6px; }
+.upd-steps li .btn { width: 100%; }
+
+/* ---------- المرحلة 4: السيارة/المخزن ---------- */
+.loc-grid { display: grid; grid-template-columns: 1fr 1fr; grid-gap: 10px; }
+.loc-c { background: var(--surface2); border-radius: 14px; padding: 10px 12px; }
+.loc-h { display: flex; align-items: center; font-weight: 700; color: var(--ink2); margin-bottom: 6px; }
+.loc-h svg { margin-left: 6px; }
+.loc-v { display: flex; align-items: baseline; justify-content: space-between; }
+.loc-v b { font-size: 1.35rem; }
+.loc-v span { color: var(--ink3); font-size: .82rem; }
+
+/* ---------- المرحلة 4: التابلت العريض بعمودين ---------- */
+.pane-empty { display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; min-height: 260px; color: var(--ink3); }
+.pane-empty svg { width: 48px; height: 48px; margin-bottom: 12px; opacity: .5; }
+.pane-empty b { color: var(--ink2); font-size: 1.05rem; margin-bottom: 4px; }
+@media (min-width: 1100px) {
+  .wrap.wide { max-width: 1400px; }
+  .split { display: grid; grid-template-columns: minmax(340px, 400px) minmax(0, 1fr); grid-gap: 20px; align-items: start; }
+  .pane-list { position: -webkit-sticky; position: sticky; top: calc(var(--top-h) + var(--safe-t) + 12px); max-height: calc(100vh - var(--top-h) - var(--safe-t) - 24px); overflow-y: auto; overscroll-behavior: contain; padding-bottom: 12px; }
+  .pane-list .sel { background: var(--green-bg); box-shadow: inset -3px 0 0 var(--green); }
+  .cols { display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr); grid-gap: 24px; align-items: start; }
+  .cols .col-b > .section:first-child { margin-top: 0; }
+}

@@ -26,6 +26,7 @@ export const ix = memo(() => compute({
   customers: store.all('customers'),
   factories: store.all('factories'),
   orders: store.all('orders'),
+  cylTypes: store.all('cylTypes'),
   movements: store.all('movements'),
   settings: store.getSettings(),
 }, { now: now() }));
@@ -90,18 +91,68 @@ export function parseCtx() {
     };
   }
   return {
-    customers: cs, factories: factories(), custIndex: pcache.custIndex, facIndex: pcache.facIndex,
+    customers: cs, factories: factories(), custIndex: pcache.custIndex, facIndex: pcache.facIndex, types: types(),
     settings: store.getSettings(), now: now(), balanceOf: (id) => cstat(id).B,
   };
 }
 
 /* ---------------- الأسعار ---------------- */
-export function typeId() { return store.getSettings().defaultTypeId || ''; }
-export function priceNow(customer, at, noEmpty) {
-  return priceFor(store.all('prices'), { customer, day: dayKey(at || now()), typeId: typeId(), noEmpty: !!noEmpty });
+/* ---------------- أنواع القناني (المرحلة 4) ---------------- */
+/** الأنواع الفعّالة بالترتيب (المؤرشف مخفي) */
+export const types = memo(() => store.all('cylTypes').filter((t) => !t.archived).sort((a, b) => (a.order || 0) - (b.order || 0) || (a.createdAt || 0) - (b.createdAt || 0)));
+export function typeId() {
+  const d = store.getSettings().defaultTypeId;
+  if (d && store.get('cylTypes', d)) return d;
+  const t = types()[0];
+  return t ? t.id : (d || '');
 }
-export function costNow(at, factoryId) {
-  return costFor(store.all('fillPrices'), { day: dayKey(at || now()), factoryId });
+/** هل يُظهر التطبيق اختيار النوع؟ (أكثر من نوع فعّال) */
+export function multi() { return types().length > 1; }
+export function typeName(id, short) {
+  const t = store.get('cylTypes', id || typeId());
+  return t ? (short && t.short ? t.short : t.name) : '';
+}
+/** أرقام نوع واحد { F, E, AF, H, car, wh } */
+export function tstat(id) {
+  const t = ix().types[id || typeId()];
+  return t || { F: 0, E: 0, AF: 0, H: 0, car: { F: 0, E: 0 }, wh: { F: 0, E: 0 } };
+}
+
+/** نوع جديد/تعديل. open = { full, empty } العدد الموجود الآن من النوع الجديد (حركة تسوية «بداية النوع») */
+export async function saveType(rec, open) {
+  const isNew = !rec.id;
+  const t = isNew ? store.stampNew(Object.assign({ order: store.all('cylTypes').length + 1 }, rec)) : Object.assign({}, store.get('cylTypes', rec.id), rec);
+  const ch = [{ table: 'cylTypes', rec: t }];
+  if (isNew && open && (open.full || open.empty)) {
+    ch.push({ table: 'movements', rec: { kind: 'adjust', at: now(), typeId: t.id, full: Math.round(open.full || 0), empty: Math.round(open.empty || 0), note: 'بداية النوع', source: 'form' } });
+  }
+  const r = await store.write(ch, { log: { text: (isNew ? 'نوع قنينة جديد: ' : (rec.archived ? 'أرشفة نوع: ' : 'تعديل نوع: ')) + t.name, kind: 'cylType' } });
+  return { rec: r.recs[0], undo: r.undo };
+}
+/** النوع الافتراضي: الرصيد الافتتاحي يبقى على النوع الذي أُدخل به (stockOpeningType) */
+export async function setDefaultType(id) {
+  const s = store.getSettings();
+  const patch = { defaultTypeId: id };
+  if (!s.stockOpeningType) patch.stockOpeningType = typeId();
+  await store.setSettings(patch);
+}
+
+/* ---------------- السيارة والمخزن (المرحلة 4) ---------------- */
+export function useWh() { return !!store.getSettings().useWarehouse; }
+export const LOC_NAME = { car: 'السيارة', wh: 'المخزن' };
+/** المتوفر في موقع (ولنوع إن أُعطي) */
+export function stockAt(loc, tid) {
+  const x = ix();
+  if (tid) return tstat(tid)[loc === 'wh' ? 'wh' : 'car'];
+  return x.locs[loc === 'wh' ? 'wh' : 'car'];
+}
+
+/* ---------------- الأسعار ---------------- */
+export function priceNow(customer, at, noEmpty, tid) {
+  return priceFor(store.all('prices'), { customer, day: dayKey(at || now()), typeId: tid || typeId(), defT: typeId(), noEmpty: !!noEmpty });
+}
+export function costNow(at, factoryId, tid) {
+  return costFor(store.all('fillPrices'), { day: dayKey(at || now()), factoryId, typeId: tid || typeId(), defT: typeId() });
 }
 export function currentPeriod(table, filter) {
   const day = dayKey(now());
@@ -127,7 +178,7 @@ function walkInRec() {
 
 /* ---------------- تسجيل الحركات ---------------- */
 const SNAP = ['kind', 'at', 'customerId', 'factoryId', 'typeId', 'full', 'empty', 'unitPrice', 'unitCost', 'amount', 'paid', 'discount',
-  'note', 'source', 'cmdText', 'opening', 'cashless', 'category', 'fromAF', 'orderId'];
+  'note', 'source', 'cmdText', 'opening', 'cashless', 'category', 'fromAF', 'orderId', 'loc', 'from', 'to'];
 
 function clean(m) {
   const o = {};
@@ -179,13 +230,22 @@ export async function record(mv, opts) {
     const x = clean(a);
     if (!x.at) x.at = m.at;
     if (!x.typeId) x.typeId = m.typeId;
+    if (!x.loc && m.loc) x.loc = m.loc;
     if (!x.source) x.source = m.source;
     if (a.factoryId === undefined && m.factoryId) x.factoryId = m.factoryId;
     changes.push({ table: 'movements', rec: x });
   });
-  const r = await store.write(changes, { log: { text: describe(m, who) + ((opts.also || []).length ? ' + ' + opts.also.map((a) => describe(a, who)).join(' + ') : ''), kind: m.kind } });
+  const r = await store.write(changes, { log: { text: describe(m, who) + dimsText(m) + ((opts.also || []).length ? ' + ' + opts.also.map((a) => describe(a, who)).join(' + ') : ''), kind: m.kind } });
   recHooks.forEach((fn) => { try { fn(r.recs[0]); } catch (e) { console.warn(e); } });
   return { rec: r.recs[0], undo: r.undo, who };
+}
+
+/** « · صناعية · المخزن» حين يكون للنوع/الموقع معنى */
+export function dimsText(m) {
+  const parts = [];
+  if (multi() && (m.full || m.empty) && m.typeId) parts.push(typeName(m.typeId, true));
+  if (useWh() && m.loc === 'wh' && m.kind !== 'transfer') parts.push(LOC_NAME.wh);
+  return parts.length ? ' · ' + parts.join(' · ') : '';
 }
 
 /** تعديل حركة موجودة (كل الأرصدة تُصحَّح تلقائيًا لأنها مشتقة) */

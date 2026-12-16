@@ -9,6 +9,8 @@ import { kindOf, GROUPS, bottles, empties, saleTotal } from './kinds.js';
 import { avatar } from './sheets.js';
 import * as V from './voice.js';
 import * as BK from './backup.js';
+import * as UP from './update.js';
+import { locCard, typesCard } from './views4.js';
 
 const DAY = 86400000;
 
@@ -142,7 +144,7 @@ function home() {
   const t = x.today;
   const lowPct = Math.min(100, Math.round((Math.max(0, x.F) / Math.max(1, s.lowFullAlert * 4)) * 100));
   const last = x.moves.slice(-6).reverse();
-  const html =
+  const html = '<div class="cols"><div class="col-a">' +
     `<button class="rec-bar" data-act="rec"><span class="bolt">${icon('bolt')}</span>` +
     '<span class="txt"><b>سجّل…</b><span>مثال: أحمد أخذ 3 قناني ودفع 20</span></span>' +
     `<span class="mic"${V.supported() ? ' data-act="rec-voice"' : ''}>${icon('mic')}</span></button>` +
@@ -158,7 +160,7 @@ function home() {
     qaBtn('sale', 'بيع', 'c-green', 'sale') + qaBtn('cash', 'تسديد', 'c-blue', 'payment') + qaBtn('debt', 'دين', 'c-red', 'debt') +
     qaBtn('recycle', 'قشر رجع', 'c-gray', 'empty') + qaBtn('truck-send', 'إرسال للمعمل', 'c-amber', 'fac-send') +
     qaBtn('truck-recv', 'استلام من المعمل', 'c-green', 'fac-recv') + qaBtn('expense', 'مصروف', 'c-red', 'expense') + qaBtn('route', 'جولة اليوم', 'c-blue', 'go-route') +
-    '</div></div>' +
+    '</div></div></div><div class="col-b">' +
 
     `<div class="section">${sectionHead('اليوم', '<button class="link" data-act="today">التقرير</button>')}<div class="card today tap" data-act="today">` +
     `<div class="cell"><b>${fmtNum(t.sold)}</b><span>بيع (قنينة)</span></div><div class="cell"><b class="amt">${fmtNum(t.profit)}</b><span>ربح</span></div>` +
@@ -168,8 +170,8 @@ function home() {
     (last.length ? `<div class="list amt-list">${last.map((m) => mvRow(m)).join('')}</div>`
       : '<div class="card">' + emptyState('history', 'لا حركات بعد', 'سجّل أول بيع من زر «سجّل» أو من الأزرار السريعة.',
         `<button class="btn primary" data-act="rec">${icon('bolt')}سجّل أول حركة</button>`) + '</div>') +
-    '</div>';
-  return { tab: 'home', title: s.shopName || 'وكيل الغاز', html };
+    '</div></div></div>';
+  return { tab: 'home', title: s.shopName || 'وكيل الغاز', wide: true, html };
 }
 
 /* ---------------- الزبائن ---------------- */
@@ -265,6 +267,11 @@ function custListHtml(st) {
 // رقم عراقي 07xx → 9647xx لواتساب
 export const waNumber = iqPhone;
 const TYPE_L = { home: 'بيت', shop: 'محل', restaurant: 'مطعم', other: '' };
+/** « (2 منزلية، 1 صناعية)» */
+function heldByType(s) {
+  const parts = M.types().filter((t) => (s.Ht || {})[t.id]).map((t) => s.Ht[t.id] + ' ' + (t.short || t.name));
+  return parts.length > 1 ? ' (' + parts.join('، ') + ')' : (parts.length ? ' — ' + parts[0].replace(/^\d+ /, '') : '');
+}
 function customer(p, ctx) {
   const id = p[0];
   const c = store.get('customers', id);
@@ -294,7 +301,7 @@ function customer(p, ctx) {
     `<div class="bv">${fmtNum(bv)} <small>د.ع</small></div><div class="bw">${esc(bw)}</div>` +
     (bs.length ? `<div class="bs">${esc(bs.join(' · '))}</div>` : '') + '</div>';
   const held = s.H > 0
-    ? `<div class="held">${icon('tank')}<span>عنده ${esc(bottles(s.H))} أمانة</span><button class="btn" data-act="empty" data-cid="${id}">رجّع قشر</button></div>`
+    ? `<div class="held">${icon('tank')}<span>عنده ${esc(bottles(s.H))} أمانة${M.multi() ? esc(heldByType(s)) : ''}</span><button class="btn" data-act="empty" data-cid="${id}">رجّع قشر</button></div>`
     : (s.H < 0 ? `<div class="held">${icon('alert')}<span>رجّع ${esc(empties(-s.H))} أكثر مما عنده — راجع الحركات</span></div>` : '');
   const act = (ic, l, a, cls) => `<button class="qa-btn" data-act="${a}" data-cid="${id}"><span class="qi ${cls}">${icon(ic)}</span>${l}</button>`;
   const acts = '<div class="acts4">' + act('sale', 'بيع', 'sale', 'c-green') + act('cash', 'تسديد', 'payment', 'c-blue') +
@@ -353,10 +360,13 @@ function stock() {
     `<i style="width:${w(x.AF)};background:var(--amber)"></i><i style="width:${w(x.H)};background:var(--blue)"></i></div>` +
     '<p class="faint" style="font-size:.82rem;margin-top:8px">هذا الرقم ثابت إلا عند الشراء أو التلف أو الجرد.' +
     ` ${lastCount ? 'آخر جرد ' + esc(relDays(lastCount)) + '.' : 'لم تُجرِ جردًا بعد.'}</p></div>` +
+    locCard() + typesCard() +
     `<div class="section"><div class="btn-row"><button class="btn" data-act="stock-adjust">${icon('list')}جرد فعلي</button>` +
     `<button class="btn" data-act="stock-purchase">${icon('plus')}شراء قناني</button></div>` +
     `<div class="btn-row" style="margin-top:10px"><button class="btn" data-act="stock-damage">${icon('alert')}تلف/فقد</button>` +
-    `<button class="btn" data-act="check">${icon('shield')}فحص الأرقام</button></div></div>` +
+    `<button class="btn" data-act="check">${icon('shield')}فحص الأرقام</button></div>` +
+    `<div class="btn-row" style="margin-top:10px"><button class="btn" data-href="#/types">${icon('types')}${M.multi() || M.useWh() ? 'الأنواع والمخزن' : 'أنواع القناني / مخزن'}</button>` +
+    `<button class="btn" data-href="#/export">${icon('file-sheet')}تصدير Excel</button></div></div>` +
     `<div class="section">${sectionHead('المعامل', facs.length ? '<button class="link" data-href="#/factories">الكل</button>' : '')}` +
     (facs.length ? '<div class="list">' + facs.map((f) => {
       const fs = M.fstat(f.id);
@@ -392,6 +402,7 @@ function more(p, ctx) {
     moreItem('map-pin', 'c-blue', 'المناطق', 'ترتيب المناطق وزبائن كل منطقة', 'data-href="#/regions"') +
     moreItem('history', 'c-gray', 'سجل النشاط', 'كل حركة مع التراجع وسلة المحذوفات', 'data-href="#/log"') +
     moreItem('stock', 'c-amber', 'المخزون والجرد', 'شراء، تلف، جرد، فحص الأرقام', 'data-href="#/stock"') +
+    moreItem('types', 'c-green', 'أنواع القناني والمخزن', typesSub(), 'data-href="#/types"') +
     '</div><div class="list" style="margin-top:12px">' +
     moreItem('chart', 'c-green', 'التقارير والأرباح', 'يوم، أسبوع، شهر، مخصص', 'data-href="#/reports"') +
     moreItem('factory', 'c-amber', 'المعامل', 'الحساب، القشر عندهم، الطلبيات والحصة', 'data-href="#/factories"') +
@@ -400,9 +411,20 @@ function more(p, ctx) {
     moreItem('route', 'c-blue', 'جولة اليوم', 'زبائن المنطقة بالترتيب ومن يحتاج اليوم', 'data-href="#/route"') +
     '</div><div class="list" style="margin-top:12px">' +
     moreItem('backup', 'c-green', 'النسخ الاحتياطي', backupSub(), 'data-href="#/backup"') +
+    moreItem('file-sheet', 'c-green', 'تصدير Excel', 'الزبائن والحركات والمعامل والمصروفات في ملف واحد', 'data-href="#/export"') +
     moreItem('settings', 'c-gray', 'الإعدادات', 'المظهر، الخط، الأصوات، «سجّل»', 'data-href="#/settings"') +
+    moreItem('cloud-down', 'c-blue', 'تحديث التطبيق', updSub(ctx), 'data-href="#/update"') +
     '</div>' + versionLine(ctx);
   return { tab: 'more', title: 'المزيد', html };
+}
+function typesSub() {
+  const t = M.types().length;
+  return (t > 1 ? t + ' أنواع' : 'نوع واحد') + (M.useWh() ? ' · السيارة والمخزن' : ' · أضف نوعًا أو مخزنًا');
+}
+function updSub(ctx) {
+  const u = UP.state;
+  if (u.result === 'new' && u.latest) return 'الإصدار ' + u.latest.n + ' متوفر — اضغط للتنزيل';
+  return 'ابحث عن أحدث إصدار ونزّله · المثبّت ' + (ctx.appInfo.build || 'تطوير');
 }
 function notesSub() {
   const d = M.dueNotes().length;
@@ -482,7 +504,7 @@ function settings(p, ctx) {
     `<span>${store.status.memOnly ? 'تعمل في الذاكرة فقط — ' + esc(store.status.error) : 'IndexedDB · نسخة البنية ' + store.SCHEMA_VER}</span></span></div>` +
     '</div></div>' +
     `<div class="section">${sectionHead('عن التطبيق')}<div class="list">` +
-    moreItem('cloud-down', 'c-blue', 'فحص التحديث', 'الإصدار المثبّت ' + (ctx.appInfo.build || 'تطوير'), 'data-act="upd-check"') +
+    moreItem('cloud-down', 'c-blue', 'تحديث التطبيق', 'الإصدار المثبّت ' + (ctx.appInfo.build || 'تطوير'), 'data-href="#/update"') +
     '</div></div>' + versionLine(ctx);
   return { tab: 'more', title: 'الإعدادات', back: true, html };
 }
@@ -514,23 +536,32 @@ function periodRows(table, list, cur) {
     `من ${esc(fmtDay(pp.from))} ${pp.to ? '← ' + esc(fmtDay(pp.to)) : '← الآن'}${pp.priceNoEmpty ? ' · بلا قشر ' + fmtNum(pp.priceNoEmpty) : ''}${pp.regionPrices ? ' · أسعار مناطق' : ''}</span></span>` +
     `${icon('chevron-left', 's faint')}</div>`).join('');
 }
-function prices() {
-  const cur = M.currentPeriod('prices');
-  const p = M.priceNow(null, now());
-  const fills = store.all('fillPrices').filter((f) => !f.factoryId);
-  const fcur = M.currentPeriod('fillPrices', (f) => !f.factoryId);
-  const fillNow = M.costNow(now());
-  const list = store.all('prices');
-  const html =
+function prices(params, ctx) {
+  // المرحلة 4: الأسعار لكل نوع قنينة (شرائح النوع حين توجد أنواع متعددة)
+  const pst = ctx.state('prices', { typeId: '' });
+  const defT = M.typeId();
+  const multi = M.multi();
+  if (!pst.typeId || !store.get('cylTypes', pst.typeId)) pst.typeId = defT;
+  const tid = multi ? pst.typeId : defT;
+  const ofT = (pp) => !multi || (pp.typeId || defT) === tid;
+  const cur = M.currentPeriod('prices', ofT);
+  const p = M.priceNow(null, now(), false, tid);
+  const fills = store.all('fillPrices').filter((f) => !f.factoryId && ofT(f));
+  const fcur = M.currentPeriod('fillPrices', (f) => !f.factoryId && ofT(f));
+  const fillNow = M.costNow(now(), null, tid);
+  const list = store.all('prices').filter(ofT);
+  const tchips = multi ? '<div class="chips wrap" style="margin-bottom:12px">' + M.types().map((t) =>
+    `<button class="chip${t.id === tid ? ' on' : ''}" data-act="price-type" data-id="${t.id}">${icon('tank', 's')}${esc(t.name)}</button>`).join('') + '</div>' : '';
+  const html = tchips +
     (p.price
       ? `<div class="card pc"><div class="pl">سعر القنينة الآن</div><div class="pv">${fmtNum(p.price)} <small style="font-size:.9rem">د.ع</small></div>` +
         `<div class="faint" style="font-size:.85rem">${esc(amountWords(p.price))}</div>` +
         `<div class="ps">${cur ? 'منذ ' + esc(fmtDay(cur.from)) : 'آخر سعر مسجّل (لا فترة مفتوحة)'}${p.period && p.period.priceNoEmpty ? ' · بلا قشر ' + fmtNum(p.period.priceNoEmpty) : ''}</div></div>`
       : `<div class="note warn">${icon('alert')}<span>لا يوجد سعر للقنينة اليوم — البيع سيطلب السعر كل مرة.</span></div>`) +
-    `<div class="section"><button class="btn primary block big" data-act="price-new" data-t="prices">${icon('plus')}تغيير السعر (فترة جديدة)</button>` +
+    `<div class="section"><button class="btn primary block big" data-act="price-new" data-t="prices" data-type="${tid}">${icon('plus')}تغيير السعر (فترة جديدة)</button>` +
     '<p class="faint" style="font-size:.82rem;margin:8px 6px">الحركات القديمة تحتفظ بسعرها. لسعر زبون معيّن: من صفحة الزبون ← تعديل ← سعر خاص.</p></div>' +
     (list.length ? `<div class="section">${sectionHead('فترات السعر')}<div class="list">${periodRows('prices', list, cur)}</div></div>` : '') +
-    `<div class="section">${sectionHead('سعر التعبئة (تكلفة القنينة من المعمل)', `<button class="link" data-act="price-new" data-t="fillPrices">${icon('plus', 's')}جديد</button>`)}` +
+    `<div class="section">${sectionHead('سعر التعبئة (تكلفة القنينة من المعمل)', `<button class="link" data-act="price-new" data-t="fillPrices" data-type="${tid}">${icon('plus', 's')}جديد</button>`)}` +
     (fillNow != null
       ? `<div class="card pc"><div class="pl">تكلفة التعبئة الآن</div><div class="pv">${fmtNum(fillNow)} <small style="font-size:.9rem">د.ع</small></div>` +
         `<div class="ps">${p.price ? 'ربح القنينة ≈ ' + fmtNum(p.price - fillNow) : ''}</div></div>`
@@ -611,7 +642,9 @@ function welcome(p, ctx) {
   if (st.step === 0) {
     body = hero('flame-fill', 'أهلًا بك في وكيل الغاز', 'دفترك في جيبك: البيع والديون والقناني، بلا إنترنت.') +
       `<div class="field"><label>اسمك أو اسم المحل</label><input class="input" name="shopName" value="${esc(st.shopName)}" placeholder="مثلًا: أبو علي للغاز" autocomplete="off"></div>` +
-      nav('التالي', 'تخطّي الإعداد — سأضبطه لاحقًا');
+      nav('التالي', 'تخطّي الإعداد — سأضبطه لاحقًا') +
+      `<button type="button" class="btn block" style="margin-top:8px" data-act="bk-import">${icon('restore')}عندي نسخة احتياطية — استعادة</button>` +
+      '<input type="file" class="file-in" id="bk-file" accept=".gz,.json,application/json,application/gzip,application/octet-stream">';
   } else if (st.step === 1) {
     body = hero('tag', 'كم سعر القنينة؟', 'سعر التبديل (ممتلئة مقابل قشرة). يمكن تغييره بأي وقت.') +
       `<div class="field"><label>سعر القنينة</label><input class="input money big-in" name="price" data-money inputmode="numeric" value="${esc(st.price)}" placeholder="مثلًا 10,000" autocomplete="off"></div>` +

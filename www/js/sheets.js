@@ -8,6 +8,7 @@ import * as M from './model.js';
 import { receiptSheet } from './sheets3.js';
 import { printMove } from './print.js';
 import { RECEIPT_KINDS } from './receipt.js';
+import { initDims, typeField, locField, bindDims, dimsOf, avail as availOf, transferSheet } from './dims.js';
 import { KIND, kindOf, describe, toastText, bottles, empties as emptiesW } from './kinds.js';
 
 /* ---------------- أدوات مشتركة ---------------- */
@@ -169,6 +170,7 @@ export function saleSheet(o) {
     useCredit: true,
     note: old ? (old.note || '') : (o.note || ''), at: old ? old.at : (o.at || now()), atEdited: !!(old || o.at),
   };
+  initDims(st, old, 'sale', o);
   const walkIn = old && M.cust(old.customerId) && M.cust(old.customerId).walkIn;
   if (walkIn) { st.walkIn = true; st.customerId = null; }
   if (old) {
@@ -180,6 +182,7 @@ export function saleSheet(o) {
   const title = old ? 'تعديل البيع' : 'بيع';
   const body =
     '<div class="field"><label>الزبون</label><div data-picker></div></div>' +
+    typeField(st) + locField(st, 'البيع من') +
     `<div class="field"><label>العدد (قناني ممتلئة)</label>${stepper('qty', st.qty, { min: 1, max: 999 })}${quickNums('qty', [1, 2, 3, 4, 5], st.qty)}</div>` +
     '<div class="field"><div class="lbl-row"><label>القشر المستلم</label>' +
     `<button type="button" class="chip sm${st.noEmpty ? ' on' : ''}" data-noempty>${icon('tank', 's')}بلا قشر (أمانة)</button></div>` +
@@ -199,7 +202,7 @@ export function saleSheet(o) {
       const priceAuto = () => {
         if (st.priceEdited) return;
         const c = st.customerId ? M.cust(st.customerId) : null;
-        const p = M.priceNow(c, st.at, st.noEmpty);
+        const p = M.priceNow(c, st.at, st.noEmpty, st.typeId);
         st.price = p.price; st.priceSource = p.source;
       };
       const bBefore = () => {
@@ -258,12 +261,13 @@ export function saleSheet(o) {
         // تحذيرات لا تمنع
         const w = [];
         if (cust && cust.creditLimit > 0 && after > cust.creditLimit) w.push(`<div class="note bad">${icon('alert')}<span>تجاوز حد الدين (${fmtNum(cust.creditLimit)}) — دينه سيصير ${fmtNum(after)}</span></div>`);
-        let avail = M.ix().F;
-        if (old) avail += old.full || 0;
+        let avail = availOf(st).F;
+        if (old && (old.typeId || M.typeId()) === st.typeId && (old.loc || 'car') === (M.useWh() ? st.loc : 'car')) avail += old.full || 0;
         if (st.qty > avail) w.push(`<div class="note warn">${icon('alert')}<span>المتوفر ${fmtNum(Math.max(0, avail))} فقط — تسجّل رغم ذلك؟ (ربما لم تسجّل استلامًا من المعمل)</span></div>`);
         q(el, '[data-warn]').innerHTML = w.join('');
       };
       bindPicker(el, st, { allowWalkIn: true, lock: o.lockCustomer }, () => { st.useCredit = true; refresh(); });
+      bindDims(el, st, () => refresh());
       el.addEventListener('input', (e) => {
         const t = e.target;
         if (t.name === 'qty') {
@@ -334,6 +338,7 @@ export function saleSheet(o) {
           unitPrice: st.price, amount: total, paid: st.calcPaid, note: st.note.trim(),
           source: o.source || 'form', cmdText: o.cmdText,
         };
+        Object.assign(mv, dimsOf(st));
         try {
           let r;
           if (old) {
@@ -341,7 +346,7 @@ export function saleSheet(o) {
             r = await M.updateMove(old.id, mv);
           } else {
             mv.customerId = st.customerId;
-            const cost = M.costNow(st.at);
+            const cost = M.costNow(st.at, null, st.typeId);
             if (cost != null) mv.unitCost = cost;
             r = await M.record(mv, custOpts(st));
           }
@@ -465,12 +470,16 @@ export function emptySheet(o) {
     n: old ? old.empty : (o.n || 0),
     note: old ? (old.note || '') : (o.note || ''), at: old ? old.at : (o.at || now()), atEdited: !!(old || o.at),
   };
+  initDims(st, old, 'sale', o);
+  // الأمانة للنوع المختار حين توجد أنواع متعددة
+  const heldOf = (id) => { const c = M.cstat(id); return M.multi() ? ((c.Ht || {})[st.typeId] || 0) : c.H; };
   if (!st.n) {
-    const H = st.customerId ? M.cstat(st.customerId).H : 0;
+    const H = st.customerId ? heldOf(st.customerId) : 0;
     st.n = H > 0 && st.kind === 'empty_return' ? H : 1;
   }
   const body =
     '<div class="field"><label>الزبون</label><div data-picker></div></div>' +
+    typeField(st) + locField(st, 'القشر إلى') +
     '<div class="seg" data-ek style="margin-bottom:12px"><button type="button" data-k="empty_return">رجّع قشر (من الأمانة)</button><button type="button" data-k="empty_lend">أعرته قشرًا</button></div>' +
     `<div class="field"><label>عدد القشر</label>${stepper('n', st.n, { min: 1, max: 999 })}${quickNums('n', [1, 2, 3, 4, 5], st.n)}</div>` +
     '<div class="line" data-line></div>' + moreBlock(st);
@@ -480,13 +489,14 @@ export function emptySheet(o) {
     onOpen(el, sheet) {
       const refresh = () => {
         Array.prototype.forEach.call(el.querySelectorAll('[data-ek] [data-k]'), (b) => b.classList.toggle('on', b.getAttribute('data-k') === st.kind));
-        let H = st.customerId ? M.cstat(st.customerId).H : 0;
-        if (old && old.customerId === st.customerId) H -= M.moveEffect(old).H;
+        let H = st.customerId ? heldOf(st.customerId) : 0;
+        if (old && old.customerId === st.customerId && (!M.multi() || (old.typeId || M.typeId()) === st.typeId)) H -= M.moveEffect(old).H;
         const after = st.kind === 'empty_return' ? H - st.n : H + st.n;
         q(el, '[data-line]').innerHTML = (st.customerId || st.newName)
           ? `أمانته الآن ${fmtNum(H)} ← بعد الحركة <b class="${after < 0 ? 't-red' : ''}">${fmtNum(after)}</b>` + (after < 0 ? ' <span class="t-red">(أكثر مما عنده)</span>' : '') : '';
       };
       bindPicker(el, st, { allowWalkIn: false }, refresh);
+      bindDims(el, st, () => refresh());
       el.addEventListener('input', (e) => { if (e.target.name === 'n') { st.n = +e.target.value; refresh(); } });
       el.addEventListener('click', (e) => {
         const t = e.target.closest('[data-k],[data-save]');
@@ -497,7 +507,7 @@ export function emptySheet(o) {
       refresh();
       async function save() {
         if (!st.customerId && !st.newName) return fail('اختر الزبون أولًا');
-        const mv = { kind: st.kind, at: st.at, empty: st.n, note: st.note.trim(), customerId: st.customerId, source: o.source || 'form', cmdText: o.cmdText };
+        const mv = Object.assign({ kind: st.kind, at: st.at, empty: st.n, note: st.note.trim(), customerId: st.customerId, source: o.source || 'form', cmdText: o.cmdText }, dimsOf(st));
         try {
           const r = old ? await M.updateMove(old.id, mv) : await M.record(mv, custOpts(st));
           sheet.close('done');
@@ -524,6 +534,7 @@ export function facSheet(o) {
     amount: old ? old.amount : (o.amount || null),
     note: old ? (old.note || '') : '', at: old ? old.at : (o.at || now()), atEdited: !!old,
   };
+  initDims(st, old, 'fac', o);
   const ixx = M.ix();
   if (!st.n) st.n = st.kind === 'fac_send' ? Math.max(1, ixx.E) : (st.kind === 'fac_swap' ? Math.max(1, ixx.E) : Math.max(1, st.factoryId ? M.fstat(st.factoryId).AF : ixx.AF));
   const body =
@@ -531,6 +542,7 @@ export function facSheet(o) {
     `<button type="button" class="chip" data-fnew>${icon('plus', 's')}معمل جديد</button></div>` +
     `<input class="input hidden" data-fname placeholder="اسم المعمل الجديد" autocomplete="off" value="${esc(st.newName)}" style="margin-top:8px"></div>` +
     `<div class="seg wrap4" data-fk>${FAC_MODES.map(([k, l]) => `<button type="button" data-k="${k}">${l}</button>`).join('')}</div>` +
+    `<div data-dimbox style="margin-top:12px">${typeField(st)}${locField(st, 'السيارة أو المخزن')}</div>` +
     `<div data-count class="field" style="margin-top:12px"><label data-count-l>العدد</label>${stepper('n', st.n, { min: 1, max: 9999 })}${quickNums('n', [10, 20, 30, 40, 50], st.n)}</div>` +
     (old ? '' : `<div data-rejbox class="field hidden"><label>رفض المعمل منها (تالفة) — اختياري</label>${stepper('rej', 0, { min: 0, max: 999, small: true })}</div>`) +
     '<div data-ordbox class="field hidden"><label>ضمن طلبية</label><div class="chips wrap" data-ords></div></div>' +
@@ -551,6 +563,7 @@ export function facSheet(o) {
         const isPay = st.kind === 'fac_pay' || st.kind === 'fac_debt';
         const withPrice = st.kind === 'fac_recv' || st.kind === 'fac_swap';
         show(q(el, '[data-count]'), !isPay);
+        show(q(el, '[data-dimbox]'), !isPay);
         show(q(el, '[data-pricebox]'), withPrice);
         q(el, '[data-count-l]').textContent = st.kind === 'fac_send' ? 'عدد القشر المُرسل' : (st.kind === 'fac_swap' ? 'عدد القناني المبدّلة' : 'عدد الممتلئة المستلمة');
         q(el, '[data-paid-l]').textContent = st.kind === 'fac_debt' ? 'مبلغ الدين للمعمل علينا' : (isPay ? 'المبلغ المدفوع للمعمل' : 'المدفوع الآن (اختياري)');
@@ -567,7 +580,7 @@ export function facSheet(o) {
         }).join('') + `<button type="button" class="chip${!st.orderId ? ' on' : ''}" data-ord="">بلا طلبية</button>`;
         show(q(el, '[data-paidbox]'), st.kind !== 'fac_send');
         if (withPrice && !st.priceEdited) {
-          st.price = M.costNow(st.at, st.factoryId);
+          st.price = M.costNow(st.at, st.factoryId, st.typeId);
           const pi = q(el, '[data-fprice]');
           if (pi && document.activeElement !== pi) { pi.value = st.price || ''; hydrateMoney(q(el, '[data-pricebox]')); }
         }
@@ -580,9 +593,10 @@ export function facSheet(o) {
         if (old && old.factoryId === st.factoryId) { const x = M.moveEffect(old); FB -= x.FB; AF -= x.AF; }
         const ixx2 = M.ix();
         let line = '';
-        if (st.kind === 'fac_send') line = `القشر في يدي ${fmtNum(ixx2.E)} · عند المعمل بعدها <b>${fmtNum(AF + st.n)}</b>`;
+        const myE = (M.useWh() || M.multi()) ? availOf(st).E : ixx2.E;
+        if (st.kind === 'fac_send') line = `القشر ${M.useWh() ? 'في ' + M.LOC_NAME[st.loc] : 'في يدي'} ${fmtNum(myE)} · عند المعمل بعدها <b>${fmtNum(AF + st.n)}</b>`;
         else if (st.kind === 'fac_recv') line = `عند المعمل ${fmtNum(AF)} قشرة` + (st.n > AF ? ` <span class="t-amber">(تستلم أكثر مما أرسلت)</span>` : '') + ` · علينا للمعمل بعدها <b>${fmtNum(FB + total - (st.paid || 0))}</b>`;
-        else if (st.kind === 'fac_swap') line = `القشر في يدي ${fmtNum(ixx2.E)} · علينا للمعمل بعدها <b>${fmtNum(FB + total - (st.paid || 0))}</b>`;
+        else if (st.kind === 'fac_swap') line = `القشر ${M.useWh() ? 'في ' + M.LOC_NAME[st.loc] : 'في يدي'} ${fmtNum(myE)} · علينا للمعمل بعدها <b>${fmtNum(FB + total - (st.paid || 0))}</b>`;
         else if (st.kind === 'fac_debt') line = `علينا للمعمل الآن ${fmtNum(FB)} ← بعد الدين <b>${fmtNum(FB + (st.paid || 0))}</b>`;
         else line = `علينا للمعمل الآن ${fmtNum(FB)} ← بعد الدفع <b>${fmtNum(FB - (st.paid || 0))}</b>`;
         q(el, '[data-line]').innerHTML = (st.factoryId || st.newName) ? line : '';
@@ -608,11 +622,13 @@ export function facSheet(o) {
         if (!t.hasAttribute('data-fname')) refresh();
       });
       bindMore(el, st);
+      bindDims(el, st, () => refresh());
       refresh();
       hydrateMoney(el);
       async function save() {
         if (!st.factoryId && !st.newName) return fail('اختر المعمل أو اكتب اسمه');
         const mv = { kind: st.kind, at: st.at, factoryId: st.factoryId, note: st.note.trim(), source: o.source || 'form', cmdText: o.cmdText };
+        if (st.kind !== 'fac_pay' && st.kind !== 'fac_debt') Object.assign(mv, dimsOf(st));
         if (st.kind === 'fac_send') mv.empty = st.n;
         else if (st.kind === 'fac_pay' || st.kind === 'fac_debt') { if (!st.paid) return fail('المبلغ غير صحيح'); mv.amount = st.paid; }
         else {
@@ -687,16 +703,20 @@ export function stockSheet(o) {
     aF: ixx.F, aE: ixx.E,
     note: old ? (old.note || '') : (o.note || ''), at: old ? old.at : (o.at || now()), atEdited: !!old,
   };
-  if (old && old.kind === 'adjust') { st.aF = ixx.F; st.aE = ixx.E; }
+  initDims(st, old, 'stock', o);
+  // المحسوب للجرد: حسب النوع والموقع المختارين (أو الكل)
+  let base = availOf(st);
+  st.aF = base.F; st.aE = base.E;
   const body =
     '<div class="seg" data-sk style="margin-bottom:12px"><button type="button" data-k="purchase">شراء قناني</button><button type="button" data-k="damage">تلف/فقد</button><button type="button" data-k="adjust">جرد فعلي</button></div>' +
+    typeField(st) + locField(st, 'أين') +
     `<div data-pd><div class="field"><label>العدد</label>${stepper('n', st.n, { min: 1, max: 9999 })}</div>` +
     '<div class="seg" data-tg style="margin-bottom:12px"><button type="button" data-t="empty">فارغة (قشر)</button><button type="button" data-t="full">ممتلئة</button></div></div>' +
     `<div data-pp class="field"><label>سعر القنينة الواحدة</label><input class="input money" data-sprice data-money inputmode="numeric" autocomplete="off" value="${st.price || ''}" placeholder="0"><div class="line" data-ptotal></div>` +
     `<label class="lbl" style="margin-top:10px">المدفوع (فارغ = كامل المبلغ)</label><input class="input money" data-spaid data-money inputmode="numeric" autocomplete="off" value="${st.paid != null ? st.paid : ''}" placeholder="كامل المبلغ"></div>` +
     `<div data-adj><p class="faint" style="margin-bottom:10px">عُدّ القناني الموجودة فعلًا واكتبها. الفرق يُسجَّل حركة تسوية بسببها.</p>` +
-    `<div class="field"><label>الممتلئ الفعلي (المحسوب ${fmtNum(ixx.F)})</label>${stepper('aF', ixx.F, { min: 0, max: 99999, small: true })}</div>` +
-    `<div class="field"><label>القشر الفعلي (المحسوب ${fmtNum(ixx.E)})</label>${stepper('aE', ixx.E, { min: 0, max: 99999, small: true })}</div><div class="line" data-adiff></div>` +
+    `<div class="field"><label>الممتلئ الفعلي (المحسوب <span data-bF>${fmtNum(base.F)}</span>)</label>${stepper('aF', base.F, { min: 0, max: 99999, small: true })}</div>` +
+    `<div class="field"><label>القشر الفعلي (المحسوب <span data-bE>${fmtNum(base.E)}</span>)</label>${stepper('aE', base.E, { min: 0, max: 99999, small: true })}</div><div class="line" data-adiff></div>` +
     `<div class="field hidden" data-why style="margin-top:10px"><label>سبب الفرق</label><div class="chips wrap">${ADJ_WHY.map((w) => `<button type="button" class="chip" data-why-v="${w}">${w}</button>`).join('')}</div></div></div>` +
     moreBlock(st, 'السبب');
   const foot = `<button class="btn primary block big" data-save>${icon('check')}${old ? 'حفظ التعديل' : 'تسجيل'}</button>`;
@@ -711,7 +731,7 @@ export function stockSheet(o) {
         show(q(el, '[data-adj]'), st.kind === 'adjust');
         const total = st.price ? st.price * st.n : 0;
         q(el, '[data-ptotal]').innerHTML = total ? `المجموع <b>${fmtMoney(total)}</b> — ${esc(amountWords(total))}` : '';
-        const dF = st.aF - ixx.F, dE = st.aE - ixx.E;
+        const dF = st.aF - base.F, dE = st.aE - base.E;
         q(el, '[data-adiff]').innerHTML = (dF || dE)
           ? `الفرق: الممتلئ <b>${dF > 0 ? '+' : ''}${dF}</b> · القشر <b>${dE > 0 ? '+' : ''}${dE}</b>` : '<span class="t-green">مطابق للمحسوب ✓</span>';
         show(q(el, '[data-why]'), !!(dF || dE));
@@ -737,12 +757,22 @@ export function stockSheet(o) {
         refresh();
       });
       bindMore(el, st);
+      bindDims(el, st, () => {
+        base = availOf(st);
+        st.aF = base.F; st.aE = base.E;
+        const sps = el.querySelectorAll('[data-adj] [data-stepper]');
+        if (sps[0]) stepperSet(sps[0], base.F);
+        if (sps[1]) stepperSet(sps[1], base.E);
+        q(el, '[data-bF]').textContent = fmtNum(base.F);
+        q(el, '[data-bE]').textContent = fmtNum(base.E);
+        refresh();
+      });
       refresh();
       hydrateMoney(el);
       async function save() {
-        const mv = { kind: st.kind, at: st.at, note: st.note.trim(), source: o.source || 'form', cmdText: o.cmdText };
+        const mv = Object.assign({ kind: st.kind, at: st.at, note: st.note.trim(), source: o.source || 'form', cmdText: o.cmdText }, dimsOf(st));
         if (st.kind === 'adjust') {
-          mv.full = st.aF - ixx.F; mv.empty = st.aE - ixx.E;
+          mv.full = st.aF - base.F; mv.empty = st.aE - base.E;
           if (!old) await store.setSettings({ lastCountAt: now() });
           if (!mv.full && !mv.empty) {
             if (old) return fail('لا يوجد فرق لتسجيله');
@@ -779,6 +809,7 @@ export function editMove(m) {
   if (/^fac_/.test(m.kind)) return facSheet(o);
   if (m.kind === 'expense') return expenseSheet(o);
   if (m.kind === 'purchase' || m.kind === 'damage' || m.kind === 'adjust') return stockSheet(o);
+  if (m.kind === 'transfer') return transferSheet(o);
   toast('لا يمكن تعديل هذا النوع هنا بعد', { icon: 'info' });
   return null;
 }
@@ -817,6 +848,8 @@ export function detailSheet(id) {
   if (m.kind === 'empty_return' || m.kind === 'empty_lend' || m.kind === 'fac_send') row('القشر', esc(fmtNum(m.empty)));
   if (m.kind === 'fac_recv' || m.kind === 'fac_swap') { row('العدد', esc(fmtNum(m.full))); row('المدفوع', fmtMoney(m.paid || 0)); }
   if (m.kind === 'credit') row('النوع', m.cashless ? 'قيد فقط' : 'استُلم نقدًا');
+  if (M.multi() && (m.full || m.empty) && m.typeId) row('نوع القنينة', esc(M.typeName(m.typeId)));
+  if (M.useWh() && (m.full || m.empty)) row(m.kind === 'transfer' ? 'من ← إلى' : 'الموقع', esc(m.kind === 'transfer' ? M.LOC_NAME[m.from === 'wh' ? 'wh' : 'car'] + ' ← ' + M.LOC_NAME[m.from === 'wh' ? 'car' : 'wh'] : M.LOC_NAME[m.loc === 'wh' ? 'wh' : 'car']));
   if (m.opening) row('رصيد افتتاحي', 'نعم (لا يمس المخزون والنقد)');
   if (m.note) row('ملاحظة', esc(m.note));
   if (m.cmdText) row('سُجّلت من «سجّل»', `«${esc(m.cmdText)}»`);

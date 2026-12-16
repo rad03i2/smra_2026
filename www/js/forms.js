@@ -13,6 +13,7 @@ import { reportCsv } from './views2.js';
 import * as N from './notify.js';
 import * as BK from './backup.js';
 import { actions3, custMenuItems } from './forms3.js';
+import { actions4 } from './forms4.js';
 
 /* ---------------- قائمة خيارات صغيرة ---------------- */
 // items = [{ icon, label, sub?, cls?, on?, fn }]
@@ -221,7 +222,8 @@ export const actions = {
   'region-new'() { regionForm({}); },
   'region-edit'(el) { regionForm({ id: el.getAttribute('data-id') }); },
   async 'region-move'(el) { haptic('tick'); await moveRegion(el.getAttribute('data-id'), +el.getAttribute('data-d')); },
-  'price-new'(el) { priceForm({ table: el.getAttribute('data-t') }); },
+  'price-new'(el) { priceForm({ table: el.getAttribute('data-t'), typeId: el.getAttribute('data-type') || '' }); },
+  'price-type'(el, ctx) { ctx.state('prices').typeId = el.getAttribute('data-id'); ctx.schedule(); },
   'price-edit'(el) { priceForm({ table: el.getAttribute('data-t'), id: el.getAttribute('data-id') }); },
 
   /* ---- السجل والسلة ---- */
@@ -349,6 +351,7 @@ function restoreSheet(r, ctx, fname) {
       toast(mode === 'replace' ? 'استُعيدت النسخة بالكامل' : `دُمجت النسخة: ${res.added} جديد، ${res.updated} محدّث`, { kind: 'ok', ms: 5000 });
       ctx.state('backup').list = null;
       ctx.applyTheme();
+      if (/^#\/welcome/.test(location.hash)) ctx.go('#/');
       ctx.schedule();
     } catch (e) {
       btn.disabled = false;
@@ -384,6 +387,7 @@ async function finishWelcome(st) {
 
 /* ---------------- النماذج ---------------- */
 Object.keys(actions3).forEach((k) => { actions[k] = actions3[k]; });
+Object.keys(actions4).forEach((k) => { actions[k] = actions4[k]; });
 
 export const forms = {
   async welcome(data, form, ctx) {

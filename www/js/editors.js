@@ -185,7 +185,8 @@ export function priceForm(o) {
   const foot = `<div class="btn-row"><button class="btn primary big" data-save>${icon('check')}حفظ</button>` +
     (p ? `<button class="btn big danger-t" data-del>${icon('trash')}حذف</button>` : '') + '</div>';
   return openSheet({
-    title: p ? 'تعديل فترة السعر' : (isFill ? 'سعر تعبئة جديد' + (o.factoryId ? ' — ' + M.facName(o.factoryId) : '') : 'سعر جديد'), body, foot,
+    title: (p ? 'تعديل فترة السعر' : (isFill ? 'سعر تعبئة جديد' + (o.factoryId ? ' — ' + M.facName(o.factoryId) : '') : 'سعر جديد')) +
+      (M.multi() ? ' — ' + M.typeName((p && p.typeId) || o.typeId, true) : ''), body, foot,
     onOpen(el, sheet) {
       hydrateMoney(el);
       if (!p) setTimeout(() => q(el, '[name=price]').focus(), 120);
@@ -201,7 +202,7 @@ export function priceForm(o) {
         const price = moneyVal(q(el, '[name=price]'));
         if (!price) return fail('اكتب السعر');
         const rec = Object.assign({}, p || {}, {
-          typeId: M.typeId(), price, from: q(el, '[name=from]').value, to: q(el, '[name=to]').value || null,
+          typeId: (p && p.typeId) || o.typeId || M.typeId(), price, from: q(el, '[name=from]').value, to: q(el, '[name=to]').value || null,
         });
         if (isFill) rec.factoryId = (p && p.factoryId) || o.factoryId || '';
         else {

@@ -1,9 +1,8 @@
 // التحديث داخل التطبيق (القسم 19.3): GET releases/latest من المستودع العام بلا تسجيل دخول، مهلة 15ث و3 محاولات.
-// عند الفتح مرة كل 6 ساعات (أصليًا) وزر «فحص التحديث». نسخة احتياطية قبل التحديث ← تنزيل بشريط تقدّم ← فتح المثبّت.
+// عند الفتح مرة كل 6 ساعات (أصليًا، إن لم يُعطَّل) وشاشة #/update: «ابحث عن تحديث» ← نسخة احتياطية ← تنزيل بشريط تقدّم ← المثبّت.
 import * as store from './store.js';
 import * as BK from './backup.js';
-import { icon, toast, openSheet } from './ui.js';
-import { esc, fmtDate } from './util.js';
+import { toast } from './ui.js';
 import { LATEST_URL, CHECK_EVERY, pickRelease, isNewer, fmtSize, fetchJson } from './update-core.js';
 
 const Cap = window.Capacitor || null;
@@ -11,7 +10,7 @@ const P = (Cap && Cap.Plugins) || {};
 const native = !!(Cap && Cap.isNativePlatform && Cap.isNativePlatform() && P.Droid);
 const AT_KEY = 'gas.updAt';
 
-export const state = { info: null, latest: null, checking: false, error: '', checkedAt: 0 };
+export const state = { info: null, latest: null, checking: false, error: '', checkedAt: 0, result: '', dl: null, path: null, busy: false, mismatch: false };
 let ctxRef = null;
 
 /** { build, signed } من build-info.json (يكتبه CI) */
@@ -19,6 +18,7 @@ async function buildInfo() {
   if (state.info) return state.info;
   let bi = { build: 0, signed: null };
   try {
+    if (!native) throw new Error('web'); // في المتصفح لا يوجد build-info.json (يكتبه CI)
     const r = await fetch('build-info.json', { cache: 'no-store' });
     if (r.ok) bi = await r.json();
   } catch (e) { /* تطوير */ }
@@ -51,79 +51,101 @@ export async function check(opts) {
   }
 }
 
-/** عند الإقلاع: فحص صامت (أصليًا فقط) */
+export function auto() { return store.getSettings().updAuto !== false; }
+
+/** عند الإقلاع: فحص صامت (أصليًا فقط، ومرة كل 6 ساعات) */
 export function initUpdate(ctx) {
   ctxRef = ctx;
-  if (!native) return;
+  buildInfo();
+  if (!native || !auto()) return;
   setTimeout(() => {
     check({}).then((r) => {
-      if (r && r.available) toast(`تحديث جديد متوفر: الإصدار ${r.latest.n}`, { icon: 'cloud-down', ms: 7000, onTap: () => updateSheet(r.latest) });
+      if (r && r.available) {
+        state.result = 'new';
+        toast(`تحديث جديد متوفر: الإصدار ${r.latest.n} — اضغط للتنزيل`, { icon: 'cloud-down', ms: 8000, onTap: () => ctx.go('#/update') });
+      }
     }).catch(() => {});
   }, 6000);
 }
 
-/** زر «فحص التحديث» */
-export async function checkNow() {
-  toast('جارٍ فحص التحديث…', { icon: 'refresh', ms: 1800 });
+function redraw() { if (ctxRef && ctxRef.schedule) ctxRef.schedule(); }
+
+/** زر «ابحث عن تحديث» في شاشة #/update: النتيجة في state.result ('new'|'same'|'none'|'err') */
+export async function checkNow(opts) {
+  opts = opts || {};
+  state.result = 'checking'; state.dl = null; state.path = null; state.mismatch = false;
+  redraw();
   try {
-    const r = await check({ manual: true });
-    if (r.available) updateSheet(r.latest);
-    else toast(r.latest ? `لديك آخر إصدار (${r.current || r.latest.n})` : 'لا يوجد إصدار منشور بعد', { kind: 'ok' });
+    const r = await check({ manual: true, fetchOpts: opts.fetchOpts });
+    state.result = r.available ? 'new' : (r.latest ? 'same' : 'none');
     return r;
   } catch (e) {
-    toast('تعذّر الفحص — تأكد من الإنترنت (' + (e.message || e) + ')', { kind: 'err', ms: 5000 });
+    state.result = 'err';
     return null;
+  } finally {
+    redraw();
   }
 }
 
-export function updateSheet(rel) {
-  const info = state.info || { build: 0, signed: null };
-  const warn = info.signed === false
-    ? `<div class="note warn" style="margin-top:10px">${icon('alert')}<span>نسختك الحالية تجريبية بمفتاح مؤقت: لن يقبل أندرويد التحديث فوقها. صدّر نسخة احتياطية، احذف التطبيق، ثبّت الجديد، ثم استعد النسخة.</span></div>` : '';
-  return openSheet({
-    title: 'تحديث جديد',
-    body: `<div class="upd"><span class="upd-ic">${icon('cloud-down')}</span><b>الإصدار ${rel.n}</b>` +
-      `<span>${esc([fmtSize(rel.size), rel.at ? fmtDate(rel.at, true) : ''].filter(Boolean).join(' · '))}${info.build ? ` — المثبّت الآن ${info.build}` : ''}</span></div>` +
-      warn +
-      '<div class="pbar upd-bar" data-bar style="display:none"><i style="width:0%"></i></div><p class="faint upd-msg" data-msg>تُؤخذ نسخة احتياطية تلقائيًا قبل التحديث.</p>',
-    foot: `<button class="btn primary block big" data-go>${icon('download')}تحديث الآن</button>`,
-    onOpen(el) {
-      let path = null;
-      const btn = el.querySelector('[data-go]');
-      const bar = el.querySelector('[data-bar]');
-      const msg = (t) => { el.querySelector('[data-msg]').textContent = t; };
-      btn.addEventListener('click', async () => {
-        if (!native) { toast('التحديث يعمل داخل التطبيق على الهاتف', { kind: 'err' }); return; }
-        btn.disabled = true;
-        let sub = null;
-        try {
-          if (!path) {
-            msg('نسخة احتياطية…');
-            await BK.makeInternal('update');
-            await BK.writeExternal().catch(() => null);
-            bar.style.display = '';
-            msg('جارٍ التنزيل…');
-            sub = await P.Droid.addListener('download', (e) => {
-              const pct = e.total > 0 ? Math.round((e.loaded / e.total) * 100) : 0;
-              bar.firstChild.style.width = pct + '%';
-              msg(`جارٍ التنزيل… ${pct}% (${fmtSize(e.loaded)}${e.total > 0 ? ' من ' + fmtSize(e.total) : ''})`);
-            });
-            const r = await P.Droid.download({ url: rel.url, name: `gas-agent-${rel.n}.apk` });
-            path = r.path;
-            bar.firstChild.style.width = '100%';
-          }
-          const ins = await P.Droid.installApk({ path });
-          if (ins.needPermission) {
-            msg('اسمح لـ«وكيل الغاز» بتثبيت التطبيقات من الشاشة التي فُتحت، ثم ارجع واضغط «تثبيت».');
-            btn.innerHTML = icon('download') + 'تثبيت';
-          } else msg('اتبع خطوات المثبّت.');
-        } catch (e) {
-          msg('تعذّر التحديث: ' + (e.message || e) + ' — حاول مرة أخرى.');
-        } finally {
-          if (sub && sub.remove) sub.remove();
-          btn.disabled = false;
-        }
-      });
-    },
-  });
+function paint(pct, text) {
+  document.querySelectorAll('[data-upd-bar]').forEach((b) => { b.style.display = ''; b.firstChild.style.width = pct + '%'; });
+  if (text != null) document.querySelectorAll('[data-upd-msg]').forEach((m) => { m.textContent = text; });
 }
+
+/** نسخة احتياطية ← تنزيل بتقدّم ← فتح المثبّت. يعيد { started | needPermission | mismatch | error } */
+export async function install(rel) {
+  rel = rel || state.latest;
+  if (!rel) return { error: 'لا يوجد إصدار' };
+  if (!native) { toast('التحديث يعمل داخل التطبيق على الهاتف', { kind: 'err' }); return { error: 'web' }; }
+  if (state.busy) return { error: 'busy' };
+  state.busy = true;
+  let sub = null;
+  try {
+    if (!state.path) {
+      paint(0, 'نسخة احتياطية قبل التحديث…');
+      await BK.makeInternal('update');
+      await BK.writeExternal().catch(() => null);
+      paint(0, 'جارٍ التنزيل…');
+      sub = await P.Droid.addListener('download', (e) => {
+        const pct = e.total > 0 ? Math.round((e.loaded / e.total) * 100) : 0;
+        state.dl = { pct, loaded: e.loaded, total: e.total };
+        paint(pct, `جارٍ التنزيل… ${pct}% (${fmtSize(e.loaded)}${e.total > 0 ? ' من ' + fmtSize(e.total) : ''})`);
+      });
+      const r = await P.Droid.download({ url: rel.url, name: `gas-agent-${rel.n}.apk` });
+      state.path = r.path;
+      state.dl = { pct: 100 };
+    }
+    paint(100, 'اكتمل التنزيل — يُفتح المثبّت…');
+    const ins = await P.Droid.installApk({ path: state.path });
+    if (ins.mismatch) {
+      state.mismatch = true;
+      paint(100, 'نسختك الحالية موقّعة بمفتاح مختلف — اتبع خطوات «الانتقال» بالأسفل.');
+      redraw();
+      return { mismatch: true };
+    }
+    if (ins.needPermission) {
+      paint(100, 'اسمح لـ«وكيل الغاز» بتثبيت التطبيقات من الشاشة التي فُتحت، ثم ارجع واضغط «تثبيت».');
+      return { needPermission: true };
+    }
+    paint(100, 'اتبع خطوات المثبّت (تحديث).');
+    return { started: true };
+  } catch (e) {
+    paint(0, 'تعذّر التحديث: ' + (e.message || e) + ' — حاول مرة أخرى.');
+    return { error: e.message || String(e) };
+  } finally {
+    if (sub && sub.remove) sub.remove();
+    state.busy = false;
+    redraw();
+  }
+}
+
+/** الانتقال من نسخة تجريبية: تنزيل الملف بالمتصفح إلى «التنزيلات» (يبقى بعد حذف التطبيق) */
+export function openInBrowser(rel) {
+  rel = rel || state.latest;
+  if (!rel) return;
+  if (native && P.Droid.openUrl) P.Droid.openUrl({ url: rel.url });
+  else window.open(rel.url, '_blank');
+}
+
+/** مختصر قديم: يفتح شاشة التحديث */
+export function updateSheet() { if (ctxRef) ctxRef.go('#/update'); }

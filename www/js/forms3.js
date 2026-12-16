@@ -141,7 +141,9 @@ export const actions3 = {
   'lock-now'() { LK.lockNow(); },
 
   /* ---- التحديث ---- */
-  'upd-check'() { UP.checkNow(); },
+  'upd-check'(el, ctx) { if (!/^#\/update/.test(location.hash)) ctx.go('#/update'); UP.checkNow(); },
+  'upd-install'() { UP.install(); },
+  'upd-browser'() { UP.openInBrowser(); },
 };
 
 /** إضافات قائمة الزبون (⋮) */

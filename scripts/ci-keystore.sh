@@ -8,7 +8,8 @@
 #     كملف في إصدار «مسودة» خاص باسم signing-key (المسودات لا يراها إلا من له صلاحية الكتابة).
 #     أول مرة: يُولَّد المفتاح ويُرفع مشفّرًا (SIGN_MODE=created). بعدها: يُنزَّل ويُفك (SIGN_MODE=stored).
 #     إن وُجد الملف وفشل فكّه (تغيّرت الكلمة) يتوقف البناء — لا يُولَّد مفتاح جديد أبدًا فوق القديم.
-#  3) بلا أسرار: مفتاح مؤقت لهذا البناء فقط ← نسخة تجريبية لا يمكن التحديث فوقها.                  SIGN_MODE=ephemeral
+#  3) بلا أسرار: يُولَّد المفتاح مرة بكلمة عشوائية، ويُحفظ المفتاح المشفّر وكلمته (keystore.pass) في المسودة نفسها.
+#     المفتاح الموجود في المسودة يُستعمل دائمًا قبل أي شيء آخر، فلا ينكسر التحديث إن أُضيف السر لاحقًا.
 set -euo pipefail
 
 KS="${RUNNER_TEMP:-/tmp}/release.keystore"
@@ -27,32 +28,45 @@ gen() {
     -validity 10000 -dname "$DNAME" -storepass:env KEYSTORE_PASS -keypass:env KEYSTORE_PASS >/dev/null 2>&1
 }
 
-# يبحث في كل صفحات الإصدارات (المسودات تظهر لصاحب الصلاحية). خطأ الشبكة يوقف البناء ولا يُعتبر «غير موجود».
-find_asset() {
-  local page=1 out n
-  ASSET_ID=""
+PASS_ASSET="keystore.pass"
+
+# يبحث في كل صفحات الإصدارات (المسودات تظهر لمن له صلاحية الكتابة، ومنها GITHUB_TOKEN بـcontents:write)
+# عن مسودة signing-key ← ENC_ID (المفتاح المشفّر) وPASS_ID (كلمة المفتاح إن وُلّدت تلقائيًا).
+# خطأ الشبكة يوقف البناء ولا يُعتبر «غير موجود» (حتى لا يُولَّد مفتاح ثانٍ أبدًا).
+find_assets() {
+  local page=1 out n rel
+  ENC_ID=""; PASS_ID=""
   while :; do
     out="$(gh api "repos/$REPO/releases?per_page=100&page=$page")"
     n="$(echo "$out" | jq 'length')"
     [ "$n" -eq 0 ] && return 0
-    ASSET_ID="$(echo "$out" | jq -r --arg t "$TAG" --arg a "$ASSET" \
-      '[.[] | select(.tag_name == $t) | .assets[] | select(.name == $a) | .id][0] // empty')"
-    [ -n "$ASSET_ID" ] && return 0
+    rel="$(echo "$out" | jq -c --arg t "$TAG" '[.[] | select(.tag_name == $t)][0] // empty')"
+    if [ -n "$rel" ]; then
+      ENC_ID="$(echo "$rel" | jq -r --arg a "$ASSET" '[.assets[] | select(.name == $a) | .id][0] // empty')"
+      PASS_ID="$(echo "$rel" | jq -r --arg a "$PASS_ASSET" '[.assets[] | select(.name == $a) | .id][0] // empty')"
+      return 0
+    fi
     page=$((page + 1))
   done
 }
+dl() { gh api -H "Accept: application/octet-stream" "repos/$REPO/releases/assets/$1" > "$2"; }
 
 if [ -n "${KEYSTORE_B64:-}" ]; then
   [ -n "${KEYSTORE_PASS:-}" ] || { echo "::error::يوجد KEYSTORE_B64 بلا KEYSTORE_PASS"; exit 1; }
   echo "$KEYSTORE_B64" | base64 -d > "$KS"
   MODE=secret
-elif [ -n "${KEYSTORE_PASS:-}" ]; then
-  if [ "${#KEYSTORE_PASS}" -lt 8 ]; then
-    echo "::error::السر KEYSTORE_PASS قصير جدًا (8 أحرف على الأقل، والأفضل 12+)"; exit 1
-  fi
-  find_asset
-  if [ -n "$ASSET_ID" ]; then
-    gh api -H "Accept: application/octet-stream" "repos/$REPO/releases/assets/$ASSET_ID" > "$KS.enc"
+else
+  find_assets
+  if [ -n "$ENC_ID" ]; then
+    # المفتاح موجود: لا يُولَّد غيره أبدًا. الكلمة من المسودة (توليد تلقائي) أو من السر.
+    if [ -n "$PASS_ID" ]; then
+      dl "$PASS_ID" "$KS.pass"
+      KEYSTORE_PASS="$(tr -d '\r\n' < "$KS.pass")"; export KEYSTORE_PASS
+      echo "::add-mask::$KEYSTORE_PASS"
+    elif [ -z "${KEYSTORE_PASS:-}" ]; then
+      echo "::error::مفتاح التوقيع في المسودة «$TAG» مشفّر بالسر KEYSTORE_PASS وهو غير موجود الآن. أرجِع السر."; exit 1
+    fi
+    dl "$ENC_ID" "$KS.enc"
     if ! dec "$KS.enc" "$KS" 2>/dev/null; then
       echo "::error::تعذّر فك مفتاح التوقيع المحفوظ في المسودة «$TAG». هل تغيّر السر KEYSTORE_PASS؟ أرجِع الكلمة القديمة. (لن يُولَّد مفتاح جديد حتى لا ينكسر التحديث)"
       exit 1
@@ -60,24 +74,32 @@ elif [ -n "${KEYSTORE_PASS:-}" ]; then
     keytool -list -keystore "$KS" -storepass:env KEYSTORE_PASS >/dev/null
     MODE=stored
   else
+    FILES=("$KS.enc#$ASSET")
+    if [ -n "${KEYSTORE_PASS:-}" ]; then
+      [ "${#KEYSTORE_PASS}" -ge 8 ] || { echo "::error::السر KEYSTORE_PASS قصير جدًا (8 أحرف على الأقل)"; exit 1; }
+      HOW="مشفّرًا بكلمة السر KEYSTORE_PASS (AES-256 + PBKDF2). لا تغيّر السر."
+    else
+      # بلا أسرار: كلمة عشوائية تُحفظ في المسودة نفسها. المسودات خاصة (لا يراها إلا من له صلاحية الكتابة).
+      KEYSTORE_PASS="$(openssl rand -hex 24)"; export KEYSTORE_PASS
+      echo "::add-mask::$KEYSTORE_PASS"
+      printf '%s' "$KEYSTORE_PASS" > "$KS.pass"
+      FILES+=("$KS.pass#$PASS_ASSET")
+      HOW="مع كلمته (keystore.pass). المسودات لا يراها إلا صاحب المستودع."
+    fi
     gen
     enc "$KS" "$KS.enc"
-    gh release create "$TAG" "$KS.enc#$ASSET" --draft \
-      --title "مفتاح توقيع التطبيق (مشفّر) — لا تحذف هذه المسودة" \
-      --notes "هذا الملف هو مفتاح توقيع تطبيق «وكيل الغاز» مشفّرًا بكلمة السر KEYSTORE_PASS (AES-256 + PBKDF2).
-البناء يستعمله لتوقيع كل إصدار بالمفتاح نفسه، وبدونه لا يمكن تثبيت التحديث فوق النسخة القديمة.
-- لا تحذف هذه المسودة ولا تنشرها، ولا تغيّر السر KEYSTORE_PASS.
-- يُستحسن تنزيل الملف وحفظه في مكان آمن (Google Drive مثلًا) مع تذكّر كلمة السر." >/dev/null
+    gh release create "$TAG" "${FILES[@]}" --draft \
+      --title "مفتاح توقيع التطبيق — لا تحذف هذه المسودة" \
+      --notes "هذا مفتاح توقيع تطبيق «وكيل الغاز» $HOW
+البناء يوقّع به كل إصدار، وبدونه لا يمكن تثبيت التحديث فوق النسخة المثبّتة.
+- لا تحذف هذه المسودة ولا تنشرها.
+- يُستحسن تنزيل ملفاتها وحفظها في مكان آمن." >/dev/null
+    # تحقق أن البناءات القادمة ستجده (وإلا لولّد كل بناء مفتاحًا جديدًا)
+    find_assets
+    [ -n "$ENC_ID" ] || { echo "::error::حُفظ المفتاح لكن تعذّر العثور عليه في المسودة «$TAG»"; exit 1; }
     MODE=created
-    echo "::notice::وُلّد مفتاح توقيع ثابت وحُفظ مشفّرًا في المسودة «$TAG»."
+    echo "::notice::وُلّد مفتاح توقيع ثابت وحُفظ في المسودة «$TAG»."
   fi
-else
-  KEYSTORE_PASS="$(openssl rand -hex 24)"
-  export KEYSTORE_PASS
-  echo "::add-mask::$KEYSTORE_PASS"
-  gen
-  MODE=ephemeral
-  echo "::warning::لا يوجد السر KEYSTORE_PASS في المستودع: وُقّع هذا البناء بمفتاح مؤقت (نسخة تجريبية لا يمكن التحديث فوقها). أضف السر من Settings ← Secrets and variables ← Actions."
 fi
 
 {

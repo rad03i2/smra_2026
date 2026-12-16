@@ -202,7 +202,7 @@ export async function phase3(h) {
     assert.equal(await page.evaluate(() => document.documentElement.classList.contains('locked')), false);
   });
 
-  await step('P3-7. التحديث: رد GitHub مُحاكى ← build-99 ← نافذة «تحديث جديد»؛ 404 ← لا إصدار', async () => {
+  await step('P3-7. التحديث: شاشة «تحديث التطبيق» ← رد GitHub مُحاكى build-99 ← «نزّل وثبّت» + خطوات الانتقال؛ 404 ← لا إصدار', async () => {
     let mode = 'ok';
     await page.route('https://api.github.com/**', (route) => {
       if (mode === '404') return route.fulfill({ status: 404, body: '{}', headers: { 'access-control-allow-origin': '*' } });
@@ -211,17 +211,21 @@ export async function phase3(h) {
         body: JSON.stringify({ tag_name: 'build-99', draft: false, prerelease: false, published_at: '2026-12-16T09:00:00Z', assets: [{ name: 'gas-agent.apk', size: 4300000, browser_download_url: 'https://github.com/x/releases/download/build-99/gas-agent.apk' }] }),
       });
     });
-    await nav(page, '#/settings');
-    await page.click('[data-act=upd-check]');
-    await sheetOpen(page);
-    assert.match(await page.textContent('.sheet .upd'), /الإصدار 99/);
-    assert.match(await page.textContent('.sheet .upd'), /4\.1 م\.ب/);
+    await nav(page, '#/more');
+    await page.click('[data-href="#/update"]');
+    await page.waitForSelector('#view [data-act=upd-check]');
+    await page.click('#view [data-act=upd-check]');
+    await page.waitForSelector('#view .upd-res.new');
+    assert.match(await page.textContent('#view .upd'), /الإصدار 99/);
+    assert.match(await page.textContent('#view .upd'), /4\.1 م\.ب/);
+    // نسخة تجريبية مثبّتة ← خطوات الانتقال
+    await page.evaluate(() => { window.__app.UP.state.info = { build: 6, signed: false }; window.__app.ctx.schedule(); });
+    await page.waitForSelector('#view .upd-steps [data-act=upd-browser]');
     await shot(page, '77-update');
-    await page.keyboard.press('Escape');
-    await sheetGone(page);
     mode = '404';
-    await page.click('[data-act=upd-check]');
-    await page.waitForFunction(() => Array.from(document.querySelectorAll('.toast')).some((t) => /لا يوجد إصدار منشور/.test(t.textContent)));
+    await page.click('#view [data-act=upd-check]');
+    await page.waitForFunction(() => /لا يوجد إصدار منشور/.test(document.querySelector('#view').textContent));
+    await page.evaluate(() => { window.__app.UP.state.info = null; });
     await page.unroute('https://api.github.com/**');
   });
 

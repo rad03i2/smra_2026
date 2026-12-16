@@ -27,6 +27,18 @@ export function tokenize(text) {
   return t.split(' ').filter(Boolean).map((w) => FIX[w] || w);
 }
 
+/* ---------------- أنواع القناني ---------------- */
+const TYPE_GENERIC = { قنينه: 1, قناني: 1, قنينات: 1, غاز: 1, نوع: 1, بطل: 1, بطله: 1, ابو: 1 };
+/** جذع بسيط للمقارنة: بلا «ال/بال/لل» في أوله ولا «ه/ات/ين» في آخره */
+export function typeStem(w) {
+  w = normAr(String(w || ''));
+  w = w.replace(/^(بال|لل|ال)(?=..)/, '');
+  return w.replace(/(ات|ين|ه)$/, '');
+}
+function typeStems(ty) {
+  return normAr(ty.name || '').split(/\s+/).filter((w) => w && !TYPE_GENERIC[w]).map(typeStem).filter((w) => w.length >= 3);
+}
+
 /* ---------------- الأرقام بالكلمات ---------------- */
 const NUMW = {
   واحد: 1, وحده: 1, واحده: 1, اثنين: 2, ثنين: 2, اثنان: 2, ثنتين: 2, اثنتين: 2, ثنتان: 2, اثنتان: 2, اثنا: 2, اثني: 2,
@@ -296,7 +308,7 @@ const MONEY_CLAUSE = { pay: 1, debt: 1, credit: 1, refund: 1, expense: 1, money:
 const COUNT_CLAUSE = { sale: 1, gaveHim: 1, ret: 1, send: 1, recv: 1, swap: 1, purchase: 1, damage: 1, gave: 1 };
 
 /**
- * parse(text, ctx) → { intent, customer?, factory?, qty?, empties?, amount?, paid?, unitPrice?, payMode?, target?,
+ * parse(text, ctx) → { intent, customer?, factory?, typeId?, qty?, empties?, amount?, paid?, unitPrice?, payMode?, target?,
  *                      note?, at?, query?, options?, thousands?, confidence, missing, tokens }
  * ctx = { customers, factories, custIndex?, facIndex?, settings, now, balanceOf?(id) }
  */
@@ -321,6 +333,17 @@ export function parse(text, ctx) {
       ? { name: toks.slice(fm.best.s, fm.best.s + fm.best.L).join(' '), candidates: fm.cands.map((m) => ({ id: m.e.id, name: m.e.name, score: m.score })) }
       : { id: fm.best.e.id, name: fm.best.e.name, score: fm.best.score, kind: fm.best.kind };
     mark(fm.best.s, fm.best.L);
+  }
+  /* 1ب) نوع القنينة حين توجد أنواع متعددة («صناعية»، «الكبيرة»…) — قبل الزبائن حتى لا تُفهم اسمًا */
+  let typeId = null;
+  if (ctx.types && ctx.types.length > 1) {
+    for (let k = 0; k < toks.length && !typeId; k++) {
+      if (used[k]) continue;
+      const t = typeStem(toks[k]);
+      if (t.length < 3) continue;
+      const hit = ctx.types.find((ty) => typeStems(ty).some((w) => w === t || (t.length >= 4 && w.length >= 4 && (w.indexOf(t) === 0 || t.indexOf(w) === 0))));
+      if (hit) { typeId = hit.id; used[k] = true; }
+    }
   }
   const cm = pickMatch(toks, findMatches(toks, used, custIx));
   let customer = null;
@@ -618,6 +641,7 @@ export function parse(text, ctx) {
   if (factory && /^fac_/.test(intent)) out.factory = factory;
   if (customer && intent !== 'expense' && intent !== 'purchase' && intent !== 'damage' && !/^fac_/.test(intent)) out.customer = customer;
   if (flags.dayShift) out.at = nowMs - flags.dayShift * 86400000;
+  if (typeId) out.typeId = typeId;
   if (thousandsHits.length) out.thousands = thousandsHits;
 
   /* 7) الثقة */

@@ -538,6 +538,12 @@ public class DroidPlugin extends Plugin {
                 call.resolve(r);
                 return;
             }
+            // توقيع الملف المنزَّل يجب أن يطابق المثبّت، وإلا يفشل المثبّت برسالة غامضة («تعارض الحزمة»)
+            if (!call.getBoolean("force", false) && signMismatch(f)) {
+                r.put("mismatch", true);
+                call.resolve(r);
+                return;
+            }
             Uri u = FileProvider.getUriForFile(getContext(), pkg + ".fileprovider", f);
             Intent i = new Intent(Intent.ACTION_VIEW);
             i.setDataAndType(u, "application/vnd.android.package-archive");
@@ -548,6 +554,36 @@ public class DroidPlugin extends Plugin {
         } catch (Exception e) {
             call.reject("installApk: " + e.getMessage());
         }
+    }
+
+    /** true فقط إن قُرئ التوقيعان واختلفا (عند تعذّر القراءة لا نمنع التثبيت) */
+    @SuppressWarnings("deprecation")
+    private boolean signMismatch(File f) {
+        try {
+            PackageManager pm = getContext().getPackageManager();
+            android.content.pm.PackageInfo a = pm.getPackageArchiveInfo(f.getAbsolutePath(), PackageManager.GET_SIGNATURES);
+            android.content.pm.PackageInfo b = pm.getPackageInfo(getContext().getPackageName(), PackageManager.GET_SIGNATURES);
+            if (a == null || b == null || a.signatures == null || b.signatures == null || a.signatures.length == 0 || b.signatures.length == 0) return false;
+            if (a.packageName != null && !a.packageName.equals(b.packageName)) return true;
+            return !a.signatures[0].equals(b.signatures[0]);
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    /** يفتح رابطًا في المتصفح (تنزيل نسخة إلى «التنزيلات» عند الانتقال من نسخة تجريبية) */
+    @PluginMethod
+    public void openUrl(PluginCall call) {
+        String url = call.getString("url", "");
+        if (!url.startsWith("https://")) {
+            call.reject("رابط غير صالح");
+            return;
+        }
+        Intent i = new Intent(Intent.ACTION_VIEW, Uri.parse(url));
+        i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        JSObject r = new JSObject();
+        r.put("ok", tryStart(i));
+        call.resolve(r);
     }
 
     /* ---------- القفل ---------- */

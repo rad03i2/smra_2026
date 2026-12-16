@@ -7,3 +7,4 @@ tests/e2e/shots/
 *.keystore.enc
 *.apk
 .DS_Store
+*.whl

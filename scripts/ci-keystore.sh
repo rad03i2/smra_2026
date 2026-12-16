@@ -28,7 +28,7 @@ gen() {
     -validity 10000 -dname "$DNAME" -storepass:env KEYSTORE_PASS -keypass:env KEYSTORE_PASS >/dev/null 2>&1
 }
 
-PASS_ASSET="keystore.pass"
+PASS_ASSET="release.keystore.pass"  # اسم الملف المرفوع (النص بعد # في gh release create عنوان لا اسم)
 
 # يبحث في كل صفحات الإصدارات (المسودات تظهر لمن له صلاحية الكتابة، ومنها GITHUB_TOKEN بـcontents:write)
 # عن مسودة signing-key ← ENC_ID (المفتاح المشفّر) وPASS_ID (كلمة المفتاح إن وُلّدت تلقائيًا).
@@ -42,8 +42,8 @@ find_assets() {
     [ "$n" -eq 0 ] && return 0
     rel="$(echo "$out" | jq -c --arg t "$TAG" '[.[] | select(.tag_name == $t)][0] // empty')"
     if [ -n "$rel" ]; then
-      ENC_ID="$(echo "$rel" | jq -r --arg a "$ASSET" '[.assets[] | select(.name == $a) | .id][0] // empty')"
-      PASS_ID="$(echo "$rel" | jq -r --arg a "$PASS_ASSET" '[.assets[] | select(.name == $a) | .id][0] // empty')"
+      ENC_ID="$(echo "$rel" | jq -r --arg a "$ASSET" '[.assets[] | select(.name == $a or .label == $a) | .id][0] // empty')"
+      PASS_ID="$(echo "$rel" | jq -r --arg a "$PASS_ASSET" '[.assets[] | select(.name == $a or .name == "keystore.pass" or .label == "keystore.pass") | .id][0] // empty')"
       return 0
     fi
     page=$((page + 1))
@@ -74,7 +74,8 @@ else
     keytool -list -keystore "$KS" -storepass:env KEYSTORE_PASS >/dev/null
     MODE=stored
   else
-    FILES=("$KS.enc#$ASSET")
+    rm -f "$KS.pass"
+    FILES=("$KS.enc")
     if [ -n "${KEYSTORE_PASS:-}" ]; then
       [ "${#KEYSTORE_PASS}" -ge 8 ] || { echo "::error::السر KEYSTORE_PASS قصير جدًا (8 أحرف على الأقل)"; exit 1; }
       HOW="مشفّرًا بكلمة السر KEYSTORE_PASS (AES-256 + PBKDF2). لا تغيّر السر."
@@ -83,7 +84,7 @@ else
       KEYSTORE_PASS="$(openssl rand -hex 24)"; export KEYSTORE_PASS
       echo "::add-mask::$KEYSTORE_PASS"
       printf '%s' "$KEYSTORE_PASS" > "$KS.pass"
-      FILES+=("$KS.pass#$PASS_ASSET")
+      FILES+=("$KS.pass")
       HOW="مع كلمته (keystore.pass). المسودات لا يراها إلا صاحب المستودع."
     fi
     gen
@@ -94,9 +95,14 @@ else
 البناء يوقّع به كل إصدار، وبدونه لا يمكن تثبيت التحديث فوق النسخة المثبّتة.
 - لا تحذف هذه المسودة ولا تنشرها.
 - يُستحسن تنزيل ملفاتها وحفظها في مكان آمن." >/dev/null
-    # تحقق أن البناءات القادمة ستجده (وإلا لولّد كل بناء مفتاحًا جديدًا)
-    find_assets
+    # تحقق أن البناءات القادمة ستجده (وإلا لولّد كل بناء مفتاحًا جديدًا). قائمة الإصدارات قد تتأخر ثواني.
+    for t in 2 4 8 16 30; do
+      find_assets
+      if [ -n "$ENC_ID" ] && { [ ! -f "$KS.pass" ] || [ -n "$PASS_ID" ]; }; then break; fi
+      sleep "$t"
+    done
     [ -n "$ENC_ID" ] || { echo "::error::حُفظ المفتاح لكن تعذّر العثور عليه في المسودة «$TAG»"; exit 1; }
+    if [ -f "$KS.pass" ] && [ -z "$PASS_ID" ]; then echo "::error::حُفظ المفتاح لكن ملف كلمته غير موجود في المسودة «$TAG»"; exit 1; fi
     MODE=created
     echo "::notice::وُلّد مفتاح توقيع ثابت وحُفظ في المسودة «$TAG»."
   fi

@@ -4,6 +4,7 @@ import { esc, fmtNum, relDays } from './util.js';
 import * as store from './store.js';
 import * as M from './model.js';
 import { sectionHead, seg } from './views.js';
+import * as V from './voice.js';
 
 const n4 = (t) => `ممتلئ ${fmtNum(t.F)} · قشر ${fmtNum(t.E)} · عند المعامل ${fmtNum(t.AF)} · أمانة ${fmtNum(t.H)}`;
 
@@ -75,4 +76,53 @@ function exportScreen() {
   return { tab: 'more', title: 'تصدير Excel', back: true, html };
 }
 
-export const ROUTES4 = { types, export: exportScreen };
+/* ---------------- الصوت بلا إنترنت (#/voice) ---------------- */
+// الحالة تُقرأ من الهاتف مرة عند فتح الشاشة وتُحدَّث مع تقدّم التنزيل
+export const VS = { st: null, busy: false, dl: null, via: '' };
+let dlWired = false;
+export function refreshVoice(ctx) {
+  VS.busy = true;
+  return V.langStatus().then((r) => { VS.st = r; VS.busy = false; if (ctx) ctx.schedule(); });
+}
+export function wireVoiceDl(ctx) {
+  if (dlWired) return;
+  dlWired = true;
+  V.onDownload((e) => {
+    VS.dl = e;
+    if (e.state === 'done') refreshVoice(ctx);
+    ctx.schedule();
+  });
+}
+function voiceScreen(p, ctx) {
+  if (!VS.st && !VS.busy) refreshVoice(ctx);
+  wireVoiceDl(ctx);
+  const st = VS.st || { state: VS.busy ? 'checking' : 'unknown' };
+  const dl = VS.dl;
+  const card = (cls, ic, title, sub, extra) =>
+    `<div class="card"><div class="row" style="padding:0"><span class="ri ${cls}">${icon(ic)}</span><span class="rt"><b>${title}</b><span>${sub}</span></span></div>${extra || ''}</div>`;
+  const bar = dl && dl.state === 'progress'
+    ? `<div class="pbar upd-bar"><i style="width:${Math.max(3, dl.progress || 0)}%"></i></div><p class="faint" style="font-size:.82rem;margin-top:6px">جارٍ التنزيل ${dl.progress || 0}%</p>` : '';
+  const dlBtn = `<button class="btn primary block big" style="margin-top:12px" data-act="voice-dl">${icon('download')}نزّل العربية</button>`;
+  const setBtn = `<button class="btn block" style="margin-top:12px" data-act="voice-dl">${icon('settings')}افتح إعدادات الإدخال الصوتي</button>`;
+  const steps = '<ol class="upd-steps" style="margin-top:10px"><li>Google ← الكلام (أو «الإدخال الصوتي»)</li><li>التعرف على الكلام بلا اتصال / اللغات</li><li>اختر «العربية» ونزّلها</li></ol>';
+  let main;
+  if (st.state === 'web') main = card('c-gray', 'device', 'هذه الميزة في التطبيق على الهاتف', 'في المتصفح يستعمل الصوت خدمة المتصفح');
+  else if (st.state === 'checking') main = card('c-blue spin', 'refresh', 'أفحص العربية على هاتفك…', '');
+  else if (st.state === 'installed') main = card('c-green', 'check-circle', 'العربية منزّلة على الهاتف ✓', 'الصوت يعمل بلا إنترنت وأسرع' + (st.lang ? ' · ' + esc(st.lang) : ''));
+  else if (st.state === 'pending' || (dl && (dl.state === 'progress' || dl.state === 'scheduled'))) main = card('c-blue', 'cloud-down', 'جارٍ تنزيل العربية…', dl && dl.state === 'scheduled' ? 'سيُكمل التنزيل حين يتصل الهاتف بالـWi-Fi' : 'اترك الهاتف متصلًا بالإنترنت', bar);
+  else if (st.state === 'downloadable') main = card('c-amber', 'cloud-down', 'العربية متوفرة للتنزيل', 'نزّلها مرة واحدة (بالإنترنت) ثم يعمل الصوت بلا إنترنت وأسرع', dlBtn);
+  else main = card('c-amber', 'info', 'نزّل العربية من إعدادات الهاتف',
+    (st.state === 'online' ? 'هاتفك يتعرف على العربية بالإنترنت فقط من هنا.' : 'لا يعطي هاتفك حالة النموذج مباشرة.') + ' نزّلها من إعدادات الإدخال الصوتي:', steps + setBtn);
+  const err = dl && dl.state === 'error' ? `<p class="faint" style="color:var(--red);margin:8px 6px">تعذّر التنزيل (${esc(String(dl.progress))}). تأكد من الإنترنت أو نزّلها من إعدادات الهاتف.</p>` : '';
+  const html = main + err +
+    `<div class="btn-row" style="margin-top:12px"><button class="btn" data-act="voice-test">${icon('mic')}جرّب الصوت</button>` +
+    `<button class="btn" data-act="voice-refresh">${icon('refresh')}إعادة الفحص</button></div>` +
+    `<div class="section">${sectionHead('للهجة العراقية')}<div class="card"><ul class="tips">` +
+    '<li>اضغط مطوّلًا على زر «سجّل» في الأسفل وتكلّم فورًا، واترك الزر حين تنتهي.</li>' +
+    '<li>قل الاسم أولًا ثم العدد والمبلغ: «رضوان أخذ ثلاث قناني ودفع عشرين».</li>' +
+    '<li>ما تقوله يبقى ظاهرًا ولا يُسجَّل شيء قبل «تأكيد».</li>' +
+    '<li>إن تكرر خطأ في اسم زبون، صحّحه مرة واضغط «تذكّر» فيفهمه بعدها.</li></ul></div></div>';
+  return { tab: 'more', title: 'الصوت بلا إنترنت', back: true, html };
+}
+
+export const ROUTES4 = { types, export: exportScreen, voice: voiceScreen };

@@ -1,5 +1,5 @@
 // الإشعارات المحلية (القسم 13): @capacitor/local-notifications بلا خادم.
-// القناة gas-alerts-1 بصوت مخصص (res/raw/gas_notify.wav). درس: أندرويد يثبّت صوت القناة عند إنشائها —
+// القناة gas-alerts-2 بصوت مخصص (res/raw/gas_notify.wav). درس: أندرويد يثبّت صوت القناة عند إنشائها —
 // لتغيير الصوت لاحقًا استعمل معرّفًا جديدًا (gas-alerts-2) واحذف القديمة.
 import * as store from './store.js';
 import * as M from './model.js';
@@ -11,9 +11,9 @@ import { plan, thresholds, prefsOf } from './notify-plan.js';
 const P = (window.Capacitor && window.Capacitor.Plugins) || {};
 const native = !!(window.Capacitor && window.Capacitor.isNativePlatform && window.Capacitor.isNativePlatform());
 const LN = () => (native ? P.LocalNotifications : null);
-export const CHANNEL = 'gas-alerts-1';
+export const CHANNEL = 'gas-alerts-2';
 export const QUIET = 'gas-quiet';
-const OLD_CHANNELS = []; // عند تغيير الصوت: أضف القديمة هنا لتُحذف
+const OLD_CHANNELS = ['gas-alerts-1']; // عند تغيير الصوت: أضف القديمة هنا لتُحذف
 const THR_KEY = 'gas.thr';
 
 export const status = { native, perm: native ? 'unknown' : 'web', exact: null, last: [], scheduled: 0, error: '' };
@@ -120,7 +120,7 @@ export async function reschedule() {
 
 /* ---------------- تنبيه علوي داخل التطبيق ---------------- */
 export function banner(n) {
-  sfx.play('alert');
+  sfx.play('notify');
   haptic('medium');
   toast(n.title + ' — ' + n.body, { icon: 'bell-ring', ms: 5000, onTap: n.route && ctxRef ? () => ctxRef.go(n.route) : null });
 }

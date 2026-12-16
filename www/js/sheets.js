@@ -72,7 +72,7 @@ function bindMore(el, st, onAt) {
 }
 
 function done(r, m, editing) {
-  fxFor(m.kind);
+  fxFor(m.kind, r.added);
   toast(editing ? 'عُدّلت الحركة — ' + describe(r.rec, r.who) : toastText(r.rec, r.who), {
     undo: () => store.undo(r.undo).then(() => sfx.play('undo')),
     kind: 'ok',

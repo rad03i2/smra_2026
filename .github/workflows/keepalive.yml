@@ -1,0 +1,20 @@
+# نبضة لقاعدة Supabase كل 3 أيام كي لا يتوقف المشروع المجاني بعد أسبوع بلا نشاط.
+# تقرأ الرابط والمفتاح العام من www/js/config.js (ليسا سرًا)، وتتخطى إن كانا فارغين.
+name: keepalive
+on:
+  schedule:
+    - cron: '17 6 */3 * *'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  beat:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: heartbeat
+        run: |
+          URL=$(sed -n "s/^export const SUPABASE_URL = '\(.*\)';/\1/p" www/js/config.js)
+          KEY=$(sed -n "s/^export const SUPABASE_KEY = '\(.*\)';/\1/p" www/js/config.js)
+          if [ -z "$URL" ] || [ -z "$KEY" ]; then echo "Supabase غير مضبوط بعد — تخطّي"; exit 0; fi
+          curl -fsS -X POST "${URL%/}/rest/v1/rpc/heartbeat" -H "apikey: $KEY" -H "Content-Type: application/json" -d '{"p_word":"keepalive"}'

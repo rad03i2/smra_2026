@@ -99,7 +99,7 @@ export function customerForm(o) {
           const openings = c ? null : { debt: mv('openDebt'), credit: mv('openCredit'), held: +(q(el, '[name=openHeld]') || { value: 0 }).value || 0 };
           const r = await M.saveCustomer(rec, openings);
           sheet.close('done');
-          sfx.play('success'); haptic('success');
+          sfx.play(c ? 'success' : 'person'); haptic('success');
           toast(c ? 'حُفظ الزبون' : 'أُضيف الزبون: ' + name, { kind: 'ok', undo: c ? () => store.undo(r.undo) : () => store.undo(r.undo) });
           if (o.onSaved) o.onSaved(r.rec);
         } catch (err) { fail('تعذّر الحفظ: ' + err.message); }
@@ -268,7 +268,7 @@ export function factoryForm(o) {
         });
         const res = await M.saveFactory(rec);
         sheet.close('done');
-        sfx.play('success');
+        sfx.play(f ? 'success' : 'person');
         toast(f ? 'حُفظ المعمل' : 'أُضيف المعمل', { kind: 'ok', undo: () => store.undo(res.undo) });
         if (o.after) o.after(res.rec);
       });

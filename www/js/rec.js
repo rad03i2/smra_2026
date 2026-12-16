@@ -184,7 +184,9 @@ function queryCard(r) {
   return '<p class="faint">اسأل مثلًا: «شكد يطلبني حسين» أو «شكد عندي ممتلئ»</p>';
 }
 
-const MIC_ASKED = 'gas.micAsked', VOICE_TIP = 'gas.voiceTip';
+const VOICE_TIP = 'gas.voiceTip';
+// الضغط المطوّل على زر «سجّل» السفلي: يفتح الشيت ويستمع فورًا، والإفلات يُنهي (holdCtl.release)
+let holdCtl = null;
 const lsGet = (k) => { try { return localStorage.getItem(k); } catch (e) { return null; } };
 const lsSet = (k, v) => { try { localStorage.setItem(k, v); } catch (e) { /* ممتلئ */ } };
 
@@ -304,7 +306,7 @@ export function recSheet(prefill, opts) {
         try {
           const res = await M.record(mv, cur.opts);
           pushHistory(text);
-          fxFor(mv.kind);
+          fxFor(mv.kind, res.added);
           toast(toastText(res.rec, res.who), { kind: 'ok', undo: () => store.undo(res.undo).then(() => sfx.play('undo')) });
           // ذاكرة التصحيح: «حمودي» = أحمد محمود؟
           const said = st.pick && st.pick.said;
@@ -340,43 +342,34 @@ export function recSheet(prefill, opts) {
           card.innerHTML = `<div class="listen-t"><span class="pulse"></span>أسمعك… قل مثلًا: «أحمد أخذ 3 ودفع 20»</div>`;
         }
       };
-      const startVoice = async () => {
-        if (!lsGet(MIC_ASKED)) {
-          const ok = await confirmBox({ title: 'الإدخال بالصوت', text: 'تكلّم بدل الكتابة: يحتاج التطبيق إذن الميكروفون مرة واحدة، ولا يُسجَّل شيء إلا بعد ضغطك «تأكيد».', ok: 'متابعة' });
-          if (!ok) return;
-          lsSet(MIC_ASKED, '1');
-        }
+      // ما يُسمع يبقى في الحقل حتى «تأكيد» (النتيجة النهائية الفارغة لا تمسح ما سُمع)
+      const setHeard = (t) => { if (!t) return; heard = true; inp.value = t; st.pick = null; st.option = null; draw(); };
+      const startVoice = () => {
         heard = false;
         inp.blur();
-        try {
-          micUi(true);
-          sfx.play('mic_on'); haptic('light');
-          await V.start({
-            onPartial(t) { heard = true; inp.value = t; st.pick = null; st.option = null; draw(); },
-            onFinal(t) { heard = heard || !!t; inp.value = t; st.pick = null; st.option = null; draw(); },
+        micUi(true);
+        haptic('light');
+        return V.start({
+            onPartial: setHeard,
+            onFinal: setHeard,
             onLevel(l) { if (mic) mic.style.setProperty('--lvl', l.toFixed(2)); },
             onError(msg, code) {
+              if (heard && inp.value.trim() && (code === 6 || code === 7)) return;
               toast(msg, { kind: 'err' });
               if ((code === 2 || code === 1 || code === 'network') && !lsGet(VOICE_TIP)) {
                 lsSet(VOICE_TIP, '1');
-                setTimeout(() => toast('للعمل بلا إنترنت: إعدادات الهاتف ← Google ← الكلام ← التعرف بلا اتصال ← نزّل العربية', { ms: 9000, icon: 'info' }), 600);
+                setTimeout(() => toast('للعمل بلا إنترنت: الإعدادات ← «الصوت بلا إنترنت» ← نزّل العربية', { ms: 9000, icon: 'info', onTap: () => { location.hash = '#/settings'; } }), 600);
               }
             },
             onEnd() {
               micUi(false);
-              sfx.play('mic_off');
-              if (!inp.value.trim()) draw();
-              else if (heard && !lsGet(VOICE_TIP)) {
-                lsSet(VOICE_TIP, '1');
-                setTimeout(() => toast('نصيحة: نزّل العربية من إعدادات Google ← الكلام ليعمل الصوت بلا إنترنت', { ms: 7000, icon: 'info' }), 1500);
-              }
+              draw();
             },
-          });
-        } catch (err) {
+          }).catch((err) => {
           micUi(false);
-          if (!inp.value.trim()) draw();
+          draw();
           toast(err.code === 'DENIED' ? 'لم يُسمح بالميكروفون — فعّله من إعدادات التطبيق' : (err.message || 'تعذّر تشغيل الميكروفون'), { kind: 'err' });
-        }
+        });
       };
       if (mic) {
         let downAt = 0, held = false, timer = 0;
@@ -397,8 +390,16 @@ export function recSheet(prefill, opts) {
         mic.addEventListener('pointerup', up);
         mic.addEventListener('pointercancel', () => { clearTimeout(timer); if (held) V.stop(); downAt = 0; });
         mic.addEventListener('click', (e) => e.preventDefault());
-        if (opts.voice) setTimeout(startVoice, 250);
       }
+      if (opts.voice && V.supported()) {
+        startVoice();
+        if (opts.hold) {
+          card.className = 'rec-card listen';
+          card.innerHTML = `<div class="listen-t"><span class="pulse"></span>تكلّم الآن… واترك الزر حين تنتهي</div>`;
+          const ctl = { release() { if (holdCtl === ctl) holdCtl = null; if (V.listening()) V.stop(); } };
+          holdCtl = ctl;
+        }
+      } else V.prepare();
 
       inp.value = st.text;
       inp.addEventListener('input', () => { st.pick = null; st.option = null; st.payMode = null; st.facPick = null; draw(); });
@@ -440,8 +441,42 @@ export function recSheet(prefill, opts) {
         haptic('light');
         draw();
       });
-      draw();
-      if (!opts.voice) setTimeout(() => inp.focus(), 60);
+      if (!(opts.voice && V.supported())) { draw(); setTimeout(() => inp.focus(), 60); }
     },
+    onClose() { holdCtl = null; if (V.listening()) V.cancel(); },
   });
+}
+
+/**
+ * زر «سجّل» السفلي: نقرة = يفتح الشيت، ضغط مطوّل (300ms) = يفتح الشيت ويبدأ الاستماع فورًا،
+ * والإفلات يُنهي الاستماع ويبقى النص ظاهرًا حتى «تأكيد».
+ */
+export function bindRecButton() {
+  let timer = 0, held = false, swallowUntil = 0;
+  const isRec = (e) => e.target && e.target.closest && e.target.closest('.tab-rec');
+  document.addEventListener('pointerdown', (e) => {
+    if (!isRec(e) || !V.supported()) return;
+    held = false;
+    clearTimeout(timer);
+    timer = setTimeout(() => {
+      held = true;
+      haptic('medium');
+      sfx.hush();
+      recSheet('', { voice: true, hold: true });
+    }, 300);
+  }, true);
+  const up = (e) => {
+    clearTimeout(timer);
+    if (!held) return;
+    // pointercancel (المتصفح أخذ اللمسة) لا يقطع الكلام: يكمل حتى الصمت
+    if (e.type === 'pointerup' && holdCtl) holdCtl.release();
+    held = false;
+    swallowUntil = Date.now() + 400;
+  };
+  document.addEventListener('pointerup', up, true);
+  document.addEventListener('pointercancel', up, true);
+  // النقرة التي تلي الضغط المطوّل لا تفتح شيتًا ثانيًا
+  document.addEventListener('click', (e) => {
+    if (Date.now() < swallowUntil && isRec(e)) { swallowUntil = 0; e.stopPropagation(); e.preventDefault(); }
+  }, true);
 }

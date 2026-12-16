@@ -1,13 +1,13 @@
 // الشاشات: كل شاشة دالة ترجع { tab, title, back?, tools?, bare?, html }. لا مستمعات هنا (كل التفاعل عبر data-act / data-form / data-href).
 // الأرقام كلها مشتقة من الحركات عبر M.ix() (calc.js) — لا شيء مخزّن.
 import { icon, stepper } from './ui.js';
-import { esc, fmtNum, fmtMoney, amountWords, fmtDate, fmtDay, fmtTime, relDays, whenDay, dayKey, now, countWord, DAY_FORMS, iqPhone } from './util.js';
+import { esc, fmtNum, fmtMoney, amountWords, fmtDate, fmtDay, fmtTime, relDays, whenDay, dayKey, now, countWord, DAY_FORMS, iqPhone, WEEKDAYS } from './util.js';
 import * as store from './store.js';
+import * as SY from './sync.js';
 import * as M from './model.js';
 import { groupByDay } from './calc.js';
 import { kindOf, GROUPS, bottles, empties, saleTotal } from './kinds.js';
 import { avatar } from './sheets.js';
-import * as V from './voice.js';
 import * as BK from './backup.js';
 import * as UP from './update.js';
 import { locCard, typesCard } from './views4.js';
@@ -23,7 +23,7 @@ export function sectionHead(title, link) {
   return `<div class="section-h"><h3>${esc(title)}</h3>${link || ''}</div>`;
 }
 export function stat(ic, label, val, sub, attrs, extra) {
-  return `<div class="stat" ${attrs || ''}><div class="lbl">${icon(ic)}${esc(label)}</div>` +
+  return `<div class="stat" ${attrs || ''}><span class="ghost">${icon(ic)}</span><div class="lbl"><span class="si">${icon(ic)}</span>${esc(label)}</div>` +
     `<div class="val">${val}</div><div class="sub">${sub}</div>${extra || ''}</div>`;
 }
 export function qaBtn(ic, label, color, act) {
@@ -144,17 +144,17 @@ function home() {
   const t = x.today;
   const lowPct = Math.min(100, Math.round((Math.max(0, x.F) / Math.max(1, s.lowFullAlert * 4)) * 100));
   const last = x.moves.slice(-6).reverse();
-  const html = '<div class="cols"><div class="col-a">' +
-    `<button class="rec-bar" data-act="rec"><span class="bolt">${icon('bolt')}</span>` +
-    '<span class="txt"><b>سجّل…</b><span>مثال: أحمد أخذ 3 قناني ودفع 20</span></span>' +
-    `<span class="mic"${V.supported() ? ' data-act="rec-voice"' : ''}>${icon('mic')}</span></button>` +
-    homeAlerts(x, s) +
-    '<div class="hero"><div class="hero-grid">' +
-    stat('cash', 'نقد اليوم', `<span class="amt">${money(t.cashIn - t.cashOut)}</span>`, `في اليد: <span class="amt">${fmtNum(x.cash)}</span>`, 'data-act="today"') +
+  const d0 = new Date(now());
+  // الكارد الأخضر ملتصق بالشريط العلوي (يمتد لعرض الشاشة) — ثم التنبيهات والإجراءات
+  const html = '<div class="hero flush">' +
+    `<div class="hero-date"><span>${WEEKDAYS[d0.getDay()]} ${fmtDate(d0.getTime(), true)}</span>` +
+    `<span class="hd-cash">في اليد <b class="amt">${fmtNum(x.cash)}</b></span></div><div class="hero-grid">` +
+    stat('cash', 'نقد اليوم', `<span class="amt">${money(t.cashIn - t.cashOut)}</span>`, `دخل <span class="amt">${fmtNum(t.cashIn)}</span> · خرج <span class="amt">${fmtNum(t.cashOut)}</span>`, 'data-act="today"') +
     stat('debt', 'ديون الزبائن', `<span class="amt">${money(x.debtTotal)}</span>`, `على ${custCount(x.debtors)}`, 'data-act="go-cust" data-f="debt"') +
     stat('tank', 'ممتلئ', fmtNum(x.F), `حد التنبيه ${s.lowFullAlert}`, 'data-href="#/stock"', `<div class="meter"><i style="width:${lowPct}%"></i></div>`) +
     stat('tank-o', 'قشر', fmtNum(x.E), `عند المعامل: ${fmtNum(x.AF)}`, 'data-href="#/stock"') +
     '</div></div>' +
+    '<div class="cols"><div class="col-a">' + homeAlerts(x, s).replace('margin-top:0;margin-bottom:14px', 'margin-top:16px;margin-bottom:0') +
 
     `<div class="section">${sectionHead('إجراءات سريعة')}<div class="qa">` +
     qaBtn('sale', 'بيع', 'c-green', 'sale') + qaBtn('cash', 'تسديد', 'c-blue', 'payment') + qaBtn('debt', 'دين', 'c-red', 'debt') +
@@ -396,7 +396,10 @@ export function moreItem(ic, color, title, sub, attrs) {
     `<span class="st"><b>${esc(title)}</b>${sub ? `<span>${esc(sub)}</span>` : ''}</span>${icon('chevron-left', 's faint')}</div>`;
 }
 function more(p, ctx) {
+  const u = SY.user();
   const html =
+    (SY.available() ? '<div class="list" style="margin-bottom:12px">' +
+      moreItem('cloud', 'c-blue', 'الحساب والمزامنة', u ? u.display + ' · ' + (u.role === 'manager' ? 'المدير' + (SY.teamList() ? ' · الفريق ' + SY.teamList().length : '') : 'مساعد') : '', 'data-href="#/account"') + '</div>' : '') +
     '<div class="list">' +
     moreItem('tag', 'c-green', 'الأسعار', 'سعر القنينة بالفترات وسعر التعبئة', 'data-href="#/prices"') +
     moreItem('map-pin', 'c-blue', 'المناطق', 'ترتيب المناطق وزبائن كل منطقة', 'data-href="#/regions"') +
@@ -457,6 +460,7 @@ function settings(p, ctx) {
   const s = store.getSettings();
   const per = store.status.persisted;
   const html =
+    (SY.connected() && !SY.isManager() ? `<div class="note info" style="margin-bottom:12px">${icon('cloud')}<span>معلومات المحل والتنبيهات المشتركة يغيّرها المدير فقط — تعديلك هنا يبقى على جهازك.</span></div>` : '') +
     `<div class="list"><div class="set-block"><div class="bl">${icon('user')}معلوماتك (تظهر في الإيصالات لاحقًا)</div>` +
     `<div class="field"><input class="input" data-setting="shopName" value="${esc(s.shopName || '')}" placeholder="اسمك أو اسم المحل" autocomplete="off"></div>` +
     `<div class="field" style="margin:0"><input class="input ltr-in" type="tel" inputmode="tel" data-setting="shopPhone" value="${esc(s.shopPhone || '')}" placeholder="رقم الهاتف" autocomplete="off"></div></div></div>` +
@@ -472,12 +476,13 @@ function settings(p, ctx) {
     seg('sounds', s.sounds ? 1 : 0, [[1, 'مفعّلة'], [0, 'صامتة']], 'bool') + '</div>' +
     (s.sounds ? `<div class="set-block"><div class="bl">${icon('volume')}مستوى الصوت</div>` +
       seg('volume', s.volume, [[0.4, 'منخفض'], [0.7, 'متوسط'], [1, 'عالٍ']], 'num') +
-      `<div class="chips wrap" style="margin-top:10px">${[['sale', 'بيع'], ['cash', 'تسديد'], ['debt', 'دين'], ['empty', 'قشر'], ['factory', 'معمل'], ['undo', 'تراجع'], ['error', 'خطأ']]
+      `<div class="chips wrap" style="margin-top:10px">${[['tap', 'نقرة'], ['success', 'إكمال'], ['error', 'فشل'], ['person', 'إضافة شخص'], ['notify', 'إشعار']]
         .map(([n, l]) => `<button class="chip sm" data-act="snd-test" data-n="${n}">${icon('volume', 's')}${l}</button>`).join('')}</div></div>` : '') +
     `<div class="set-block"><div class="bl">${icon('vibrate')}الاهتزاز</div>` +
     seg('haptics', s.haptics ? 1 : 0, [[1, 'مفعّل'], [0, 'معطّل']], 'bool') + '</div></div></div>' +
 
     `<div class="section">${sectionHead('«سجّل»')}<div class="list">` +
+    moreItem('mic', 'c-green', 'الصوت بلا إنترنت', 'نزّل العربية ليعمل الإدخال الصوتي بلا إنترنت وأسرع', 'data-href="#/voice"') +
     `<div class="set-block"><div class="bl">${icon('bolt')}«دفع 25» تعني</div>` +
     seg('smallNumbersAreThousands', s.smallNumbersAreThousands ? 1 : 0, [[1, '25,000 (آلاف)'], [0, '25 دينار']], 'bool') + '</div>' +
     `<div class="set-block"><div class="bl">${icon('cash')}البيع بلا ذكر الدفع يُسجَّل</div>` +

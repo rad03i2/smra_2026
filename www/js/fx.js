@@ -1,5 +1,5 @@
 // الأصوات والاهتزاز (القسم 14).
-// ملفات WAV حقيقية (CC0، www/sounds/LICENSES.md) تُفكّ مسبقًا بـ AudioContext بعد أول تفاعل،
+// ملفات WAV حقيقية من مستودع صاحب التطبيق (www/sounds/LICENSES.md) تُفكّ مسبقًا بـ AudioContext بعد أول تفاعل،
 // وتُشغَّل بـ AudioBufferSourceNode + GainNode. لا توليد بالـoscillator أبدًا.
 import { getSettings } from './store.js';
 
@@ -14,9 +14,11 @@ export function haptic(kind) {
   } catch (e) { /* غير مدعوم */ }
 }
 
-export const SOUNDS = ['tap', 'sale', 'cash', 'debt', 'empty', 'factory', 'undo', 'error', 'success', 'alert', 'notify', 'mic_on', 'mic_off'];
-// مستوى نسبي لكل صوت حتى لا يطغى صوت على آخر (الملفات كلها مطبّعة على −1 dBFS)
-const LEVEL = { tap: 0.45, sale: 0.8, cash: 0.75, debt: 0.7, empty: 0.7, factory: 0.75, undo: 0.6, error: 0.7, success: 0.7, alert: 0.75, notify: 0.8, mic_on: 0.5, mic_off: 0.5 };
+export const SOUNDS = ['tap', 'success', 'error', 'person', 'notify'];
+// الأسماء القديمة ← الأصوات الخمسة (null = بلا صوت، مثل المايك: الاستجابة لحظية والهاتف نفسه ينبّه)
+const ALIAS = { sale: 'success', cash: 'success', debt: 'success', empty: 'success', factory: 'success', undo: 'tap', alert: 'error', mic_on: null, mic_off: null };
+// مستوى نسبي لكل صوت حتى لا يطغى صوت على آخر
+const LEVEL = { tap: 0.6, success: 0.9, error: 0.8, person: 0.9, notify: 0.9 };
 
 let actx = null;
 let master = null;
@@ -90,6 +92,8 @@ export function initFx() {
 }
 
 function play(name, force) {
+  if (Object.prototype.hasOwnProperty.call(ALIAS, name)) name = ALIAS[name];
+  if (!name) return false;
   const s = getSettings() || {};
   if (!force && s.sounds === false) return false;
   if (hushed && name === 'tap') return false;
@@ -114,6 +118,20 @@ function play(name, force) {
   } catch (e) { return false; }
 }
 
+// صوت نقر موحّد لكل عنصر تفاعلي (كما في تطبيق المولدة)
+const TAPPABLE = 'button, [data-href], [data-act], .tab, .chip, .seg button, [data-tid], [data-loc]';
+let lastTap = 0;
+export function wireTapSounds() {
+  document.addEventListener('click', (e) => {
+    const t = e.target.closest && e.target.closest(TAPPABLE);
+    if (!t || t.disabled || t.hasAttribute('data-silent')) return;
+    const n = Date.now();
+    if (n - lastTap < 45) return;
+    lastTap = n;
+    play('tap', false);
+  }, true);
+}
+
 export const sfx = {
   get enabled() { const s = getSettings() || {}; return s.sounds !== false; },
   // يكتم اللمسة التالية (بعد ضغط مطوّل اكتمل) — درس المولدة
@@ -126,12 +144,9 @@ export const sfx = {
 };
 
 // صوت + اهتزاز مناسب لكل نوع حركة بعد التسجيل
-const KIND_FX = {
-  sale: 'sale', sale_noempty: 'sale', empty_return: 'empty', empty_lend: 'empty', payment: 'cash', credit: 'cash', refund: 'cash',
-  debt: 'debt', fac_send: 'empty', fac_recv: 'factory', fac_swap: 'factory', fac_pay: 'cash', fac_debt: 'debt',
-  purchase: 'success', adjust: 'success', damage: 'alert', expense: 'cash', cash_in: 'cash', cash_out: 'cash',
-};
-export function fxFor(kind) {
-  play(KIND_FX[kind] || 'success', false);
+const KIND_FX = { damage: 'error' };
+// person = أُضيف زبون/معمل جديد مع الحركة
+export function fxFor(kind, person) {
+  play(person ? 'person' : (KIND_FX[kind] || 'success'), false);
   haptic('medium');
 }

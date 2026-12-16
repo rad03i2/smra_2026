@@ -18,6 +18,8 @@ const FAKE_SR = `(() => {
         const fin = i >= words.length;
         const r = [{ 0: { transcript: t }, isFinal: fin, length: 1 }];
         this.onresult && this.onresult({ results: r });
+        // __srEmptyFinal: بعض المحرّكات ترسل نتيجة نهائية فارغة عند الإيقاف ← النص يجب ألا يختفي
+        if (fin && window.__srEmptyFinal) this.onresult && this.onresult({ results: [{ 0: { transcript: '' }, isFinal: true, length: 1 }] });
         if (fin) setTimeout(() => this.onend && this.onend(), 30);
         else setTimeout(tick, 40);
       };
@@ -267,9 +269,7 @@ export async function phase3(h) {
     const b = await mic.boundingBox();
     await p.mouse.move(b.x + b.width / 2, b.y + b.height / 2);
     await p.mouse.down(); await p.mouse.up();
-    // أول مرة: سطر شرح للإذن
-    await p.waitForSelector('.sheet [data-cf="1"]');
-    await p.click('.sheet [data-cf="1"]');
+    // يبدأ فورًا (لا سؤال قبل الإذن)
     await p.waitForFunction(() => window.__srStarted === 1);
     await p.waitForFunction(() => /أحمد أخذ/.test(document.querySelector('[data-rec-input]').value));
     await p.waitForFunction(() => document.querySelector('[data-rec-input]').value === 'أحمد أخذ قنينتين ودفع 20');
@@ -304,6 +304,41 @@ export async function phase3(h) {
     await p.waitForTimeout(200);
     await shot(p, '81-voice-listening');
     await p.keyboard.press('Escape');
+    assert.deepEqual(p.errors, []);
+    await p.context().close();
+  });
+
+  await step('P3-10b. ضغط مطوّل على زر «سجّل» السفلي ← يبدأ التسجيل فورًا ← النص يبقى بعد الإفلات حتى التأكيد', async () => {
+    const p = await newPage(browser, base, { seed: true });
+    await p.evaluate(FAKE_SR);
+    await p.evaluate(() => { window.__srText = 'كريم أخذ قنينة وسدد'; window.__srEmptyFinal = true; });
+    const n0 = await p.evaluate(() => window.__app.M.ix().moves.length);
+    const b = await p.locator('#tabs .tab-rec').boundingBox();
+    await p.mouse.move(b.x + b.width / 2, b.y + b.height / 2);
+    await p.mouse.down();
+    await sheetOpen(p);
+    await p.waitForFunction(() => window.__srStarted === 1);
+    await p.waitForFunction(() => document.querySelector('[data-rec-input]').value === 'كريم أخذ قنينة وسدد');
+    await shot(p, '82-voice-hold');
+    await p.mouse.up();
+    await p.waitForFunction(() => !window.__app.V.listening());
+    await p.waitForTimeout(500);
+    assert.equal(await p.inputValue('[data-rec-input]'), 'كريم أخذ قنينة وسدد', 'النص بقي بعد الإيقاف');
+    assert.match(await p.textContent('.sheet [data-rec-preview]'), /كريم/);
+    await p.click('.sheet [data-rec-ok]');
+    await p.waitForFunction((n) => window.__app.M.ix().moves.length === n + 1, n0);
+    // نقرة عادية على الزر تفتح الشيت للكتابة (بلا تسجيل)
+    await p.keyboard.press('Escape');
+    await sheetGone(p);
+    await p.click('#tabs [data-act=rec]');
+    await sheetOpen(p);
+    await p.waitForTimeout(300);
+    assert.equal(await p.evaluate(() => window.__srStarted), 1);
+    await p.keyboard.press('Escape');
+    // شاشة «الصوت بلا إنترنت» في المتصفح
+    await nav(p, '#/voice');
+    await p.waitForSelector('#view [data-act=voice-test]');
+    await shot(p, '83-voice-settings');
     assert.deepEqual(p.errors, []);
     await p.context().close();
   });

@@ -10,6 +10,7 @@ import assert from 'node:assert/strict';
 import { phase2 } from './phase2.mjs';
 import { phase3 } from './phase3.mjs';
 import { phase4 } from './phase4.mjs';
+import { phase5 } from './phase5.mjs';
 
 const require = createRequire(import.meta.url);
 let chromium;
@@ -44,7 +45,7 @@ function serve() {
 }
 
 const results = [];
-// ONLY=3,4 يشغّل مراحل بعينها فقط (1، 2، 3، 4، t للتابلت)
+// ONLY=3,4 يشغّل مراحل بعينها فقط (1، 2، 3، 4، 5، t للتابلت)
 const ONLY = process.env.ONLY ? process.env.ONLY.split(',') : null;
 let PH = '1';
 async function step(name, fn) {
@@ -165,7 +166,7 @@ async function main() {
   });
 
   await step('2. «سجّل»: «أحمد أخذ 3 قناني» ← زبون جديد + بيع نقدي', async () => {
-    await page.click('.rec-bar');
+    await page.click('#tabs [data-act=rec]');
     await sheetOpen(page);
     await page.waitForTimeout(120);
     assert.equal(await page.evaluate(() => document.activeElement && document.activeElement.hasAttribute('data-rec-input')), true);
@@ -548,6 +549,10 @@ async function main() {
   /* ================= المرحلة 4 ================= */
   PH = '4';
   await phase4({ browser, base, step, newPage, seed, ixv, shot, sheetOpen, sheetGone, nav });
+
+  /* ================= إصدار 10: الحسابات والمزامنة (SB_REST) ================= */
+  PH = '5';
+  await phase5({ browser, base, step, newPage, seed, ixv, shot, sheetOpen, sheetGone, nav, DSF });
 
   PH = 't';
   await step('تابلت أفقي 1280×800: الشريط يصير عمودًا جانبيًا', async () => {

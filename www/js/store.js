@@ -32,8 +32,14 @@ const MIGRATIONS = {
   // 2: (mem) => [...]
 };
 
+// الإعدادات العامة للمساحة (تُزامَن مع Supabase). كل ما عداها خاص بالجهاز (الثيم، الأصوات، القفل، الطابعة…)
+export const SHARED_KEYS = ['shopName', 'shopPhone', 'address', 'onboarded', 'stockOpening', 'stockOpeningType', 'cashOpening', 'defaultTypeId',
+  'useWarehouse', 'lowFullAlert', 'emptyPileAlert', 'debtAgeAlertDays', 'waTemplate', 'receiptLine', 'receiptThanks', 'lastCountAt'];
+
 let db = null;
 let memOnly = false;
+// حالة المزامنة (سجل meta 'sync'): الجلسة، مؤشر السحب، اكتمال أول سحب، والسجلات المعلّقة للرفع (dirty: 'جدول:id' ← updatedAt)
+let sync = { cfg: null, lastPull: '', ready: false, dirty: {}, setTs: 0 };
 const mem = {}; // table -> Map(id -> rec) شاملة المحذوف
 let settings = Object.assign({}, DEFAULT_SETTINGS);
 let version = 0;
@@ -93,6 +99,9 @@ export async function open() {
       if (s) settings = Object.assign({}, DEFAULT_SETTINGS, s, { id: undefined });
       delete settings.id;
     }));
+    reads.push(reqP(t.objectStore(META).get('sync')).then((x) => {
+      if (x) { sync = Object.assign({ cfg: null, lastPull: '', ready: false, dirty: {}, setTs: 0 }, x); delete sync.id; }
+    }));
     await Promise.all(reads);
   } catch (e) {
     memOnly = true;
@@ -135,6 +144,8 @@ async function migrate() {
 }
 
 async function seed() {
+  // مع المزامنة: لا نوع افتراضي قبل اكتمال أول سحب (وإلا تكرّر النوع على كل جهاز)
+  if (sync.cfg && !sync.ready) return;
   if (!all('cylTypes').length) {
     const t = stamp({ name: 'قنينة منزلية', short: 'منزلية', order: 1, isDefault: true });
     await commit([{ table: 'cylTypes', rec: t }], null);
@@ -189,10 +200,18 @@ export function stampNew(rec) { return stamp(rec); }
 const clone = (o) => (o == null ? null : JSON.parse(JSON.stringify(o)));
 
 // يكتب مجموعة سجلات في معاملة واحدة (+ سطر سجل النشاط) ثم يحدّث الذاكرة.
-async function commit(ops, logRec) {
+// remote = سجلات وصلت من السحابة: لا تُعلَّم للرفع
+async function commit(ops, logRec, remote) {
   const tables = {};
   ops.forEach((o) => { tables[o.table] = 1; });
   if (logRec) tables.log = 1;
+  // مع المزامنة: كل سجل محلي جديد/معدّل يُعلَّم للرفع في المعاملة نفسها (لا يضيع حتى لو أُغلق التطبيق)
+  const track = !!sync.cfg && !remote;
+  if (track) {
+    ops.forEach((o) => { sync.dirty[o.table + ':' + o.rec.id] = o.rec.updatedAt; });
+    if (logRec) sync.dirty['log:' + logRec.id] = logRec.updatedAt;
+    tables[META] = 1;
+  }
   const names = Object.keys(tables);
   // المرآة أولًا (Write-Ahead): لو انقطع التطبيق قبل اكتمال IndexedDB تُستعاد عند الإقلاع
   const movs = ops.filter((o) => o.table === 'movements').map((o) => o.rec);
@@ -201,6 +220,7 @@ async function commit(ops, logRec) {
     const t = tx(names, 'readwrite');
     ops.forEach((o) => t.objectStore(o.table).put(o.rec));
     if (logRec) t.objectStore('log').put(logRec);
+    if (track) t.objectStore(META).put(syncRec());
     await done(t);
   }
   ops.forEach((o) => mem[o.table].set(o.rec.id, o.rec));
@@ -224,6 +244,7 @@ function makeLog(log, ops) {
   const first = ops[0] && ops[0].rec;
   return stamp({
     at: now(), text: o.text, kind: o.kind || (first && first.kind) || (ops[0] && ops[0].table) || '',
+    by: sync.cfg && sync.cfg.user ? sync.cfg.user.display : undefined,
     movementId: o.movementId || (ops[0] && ops[0].table === 'movements' ? first.id : undefined),
   });
 }
@@ -280,11 +301,15 @@ export async function undo(token) {
 }
 
 /* ---------------- الإعدادات ---------------- */
-export async function setSettings(patch) {
+export async function setSettings(patch, remote) {
   settings = Object.assign({}, settings, patch);
+  // إعداد عام تغيّر محليًا ← يُرفع للمساحة (الإعدادات الخاصة بالجهاز لا تُرفع)
+  const shared = !remote && !!sync.cfg && sync.cfg.user.role === 'manager' && Object.keys(patch).some((k) => SHARED_KEYS.indexOf(k) >= 0);
+  if (shared) { sync.setTs = Math.max(now(), sync.setTs + 1); sync.dirty['settings:main'] = sync.setTs; }
   if (!memOnly) {
     const t = tx([META], 'readwrite');
     t.objectStore(META).put(Object.assign({ id: 'settings' }, settings));
+    if (shared) t.objectStore(META).put(syncRec());
     await done(t);
   }
   version++;
@@ -335,6 +360,8 @@ export function snapshot() {
 /* ---------------- الاستعادة (backup.js) ---------------- */
 // استبدال كامل: يمسح كل الجداول ويكتب بيانات النسخة في معاملة واحدة. رمز القفل الحالي يبقى.
 export async function replaceAll(data) {
+  // مع المزامنة: الاستعادة تُرفع للجميع — كل سجل بطابع جديد، وما ليس في النسخة يُحذف ناعمًا
+  if (sync.cfg) data = forSync(data);
   const keep = { lockHash: settings.lockHash, lockSalt: settings.lockSalt, lock: settings.lock };
   const ns = Object.assign({}, DEFAULT_SETTINGS, data.settings || {}, keep, { schemaVer: SCHEMA_VER });
   delete ns.id;
@@ -356,9 +383,26 @@ export async function replaceAll(data) {
   // المرآة تخص البيانات القديمة: تُفرَّغ حتى لا تُعاد حركات النسخة السابقة عند الإقلاع
   try { localStorage.setItem(WAL_KEY, '[]'); } catch (e) { /* لا شيء */ }
   await seed();
+  if (sync.cfg) {
+    TABLES.forEach((name) => { mem[name].forEach((r) => { sync.dirty[name + ':' + r.id] = r.updatedAt; }); });
+    sync.setTs = Math.max(now(), sync.setTs + 1);
+    sync.dirty['settings:main'] = sync.setTs;
+    await saveSync();
+  }
   mirrorEarly();
   version++;
   emit({ type: 'replace', tables: TABLES });
+}
+
+function forSync(data) {
+  const t = now();
+  const out = Object.assign({}, data);
+  TABLES.forEach((name) => {
+    const ids = {};
+    out[name] = (data[name] || []).filter((r) => r && r.id).map((r) => { ids[r.id] = 1; return Object.assign({}, r, { updatedAt: t }); });
+    mem[name].forEach((r) => { if (!ids[r.id] && !r.deleted) out[name].push(Object.assign({}, r, { deleted: true, deletedAt: t, updatedAt: t })); });
+  });
+  return out;
 }
 
 // دمج: سجلات جاهزة (بطوابعها الأصلية) تُكتب كما هي في معاملة واحدة مع سطر سجل
@@ -366,4 +410,110 @@ export async function mergeAll(changes, logText) {
   const logRec = logText ? makeLog({ text: logText, kind: 'backup' }, []) : null;
   await commit(changes, logRec);
   emit({ type: 'merge', tables: TABLES });
+}
+
+/* ---------------- المزامنة (sync.js) ---------------- */
+function syncRec() { return Object.assign({ id: 'sync' }, sync); }
+async function saveSync() {
+  if (memOnly) return;
+  const t = tx([META], 'readwrite');
+  t.objectStore(META).put(syncRec());
+  await done(t);
+}
+export function syncState() { return sync; }
+export function sharedSettings() {
+  const o = {};
+  SHARED_KEYS.forEach((k) => { if (settings[k] !== undefined) o[k] = settings[k]; });
+  return o;
+}
+export async function setSyncCfg(cfg) { sync.cfg = cfg; await saveSync(); emit({ type: 'sync' }); }
+export async function setSyncReady(v) { sync.ready = !!v; await saveSync(); if (v) await seed(); version++; emit({ type: 'sync' }); }
+export async function setLastPull(c) { if (c) { sync.lastPull = c; await saveSync(); } }
+export function pendingCount() { return Object.keys(sync.dirty).length; }
+
+/** السجلات المعلّقة للرفع ← [{ kind, id, ts, data }] */
+export function dirtyItems(max) {
+  const out = [];
+  const keys = Object.keys(sync.dirty);
+  for (let i = 0; i < keys.length && out.length < (max || 300); i++) {
+    const k = keys[i];
+    const j = k.indexOf(':');
+    const kind = k.slice(0, j), id = k.slice(j + 1);
+    if (kind === 'settings') { out.push({ kind, id, ts: sync.dirty[k], data: Object.assign({ updatedAt: sync.dirty[k] }, sharedSettings()) }); continue; }
+    const rec = mem[kind] && mem[kind].get(id);
+    if (!rec) { delete sync.dirty[k]; continue; }
+    out.push({ kind, id, ts: rec.updatedAt || sync.dirty[k], data: rec });
+  }
+  return out;
+}
+/** بعد رفع ناجح: يُزال من المعلّق ما لم يتغيّر بعد أخذه */
+export async function markPushed(items) {
+  items.forEach((it) => {
+    const k = it.kind + ':' + it.id;
+    if (sync.dirty[k] != null && sync.dirty[k] <= it.ts) delete sync.dirty[k];
+  });
+  await saveSync();
+}
+/** الإعداد الأول (المدير ينشئ المساحة من هذا الجهاز): كل ما في الجهاز يُرفع */
+export async function markAllDirty() {
+  TABLES.forEach((t) => { mem[t].forEach((r) => { sync.dirty[t + ':' + r.id] = r.updatedAt || now(); }); });
+  sync.setTs = Math.max(now(), sync.setTs + 1);
+  sync.dirty['settings:main'] = sync.setTs;
+  await saveSync();
+}
+
+/**
+ * سجلات وصلت من السحابة: الأحدث (updatedAt) يفوز، والسجل المعلّق محليًا بنسخة أحدث يبقى.
+ * ← { n, logs: [أسطر سجل جديدة كتبها غيري] }
+ */
+export async function applyRemote(items, myName) {
+  const ops = [];
+  const logs = [];
+  let setPatch = null;
+  items.forEach((it) => {
+    const d = it.data;
+    if (!d) return;
+    if (it.kind === 'settings') {
+      const ts = d.updatedAt || 0;
+      if (ts > sync.setTs && !sync.dirty['settings:main']) {
+        setPatch = {};
+        SHARED_KEYS.forEach((k) => { if (d[k] !== undefined) setPatch[k] = d[k]; });
+        sync.setTs = ts;
+      }
+      return;
+    }
+    if (!mem[it.kind] || !d.id) return;
+    const cur = mem[it.kind].get(d.id);
+    if (cur && (cur.updatedAt || 0) >= (d.updatedAt || 0)) return;
+    const pend = sync.dirty[it.kind + ':' + d.id];
+    if (pend && pend > (d.updatedAt || 0)) return;
+    if (pend) delete sync.dirty[it.kind + ':' + d.id];
+    ops.push({ table: it.kind, rec: d });
+    if (it.kind === 'log' && !cur && d.by && d.by !== myName && !d.undone) logs.push(d);
+  });
+  if (ops.length) await commit(ops, null, true);
+  if (setPatch) await setSettings(setPatch, true);
+  if (ops.length || setPatch) emit({ type: 'remote', tables: ops.map((o) => o.table) });
+  return { n: ops.length + (setPatch ? 1 : 0), logs };
+}
+
+/** مسح كل بيانات الجهاز (دخول جديد/خروج): السحابة هي المصدر. الإعدادات الخاصة بالجهاز تبقى. */
+export async function wipeAll() {
+  const keepSettings = Object.assign({}, settings);
+  SHARED_KEYS.forEach((k) => { keepSettings[k] = DEFAULT_SETTINGS[k]; });
+  if (!memOnly) {
+    const t = tx(TABLES.concat([META]), 'readwrite');
+    TABLES.forEach((name) => t.objectStore(name).clear());
+    sync = { cfg: sync.cfg, lastPull: '', ready: false, dirty: {}, setTs: 0 };
+    t.objectStore(META).put(Object.assign({ id: 'settings' }, keepSettings));
+    t.objectStore(META).put(syncRec());
+    await done(t);
+  } else {
+    sync = { cfg: sync.cfg, lastPull: '', ready: false, dirty: {}, setTs: 0 };
+  }
+  TABLES.forEach((name) => { mem[name] = new Map(); });
+  settings = keepSettings;
+  try { localStorage.setItem(WAL_KEY, '[]'); } catch (e) { /* لا شيء */ }
+  version++;
+  emit({ type: 'wipe', tables: TABLES });
 }

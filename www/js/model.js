@@ -237,7 +237,7 @@ export async function record(mv, opts) {
   });
   const r = await store.write(changes, { log: { text: describe(m, who) + dimsText(m) + ((opts.also || []).length ? ' + ' + opts.also.map((a) => describe(a, who)).join(' + ') : ''), kind: m.kind } });
   recHooks.forEach((fn) => { try { fn(r.recs[0]); } catch (e) { console.warn(e); } });
-  return { rec: r.recs[0], undo: r.undo, who };
+  return { rec: r.recs[0], undo: r.undo, who, added: !!((opts.newCustomer && opts.newCustomer.name) || (opts.newFactory && opts.newFactory.name)) };
 }
 
 /** « · صناعية · المخزن» حين يكون للنوع/الموقع معنى */

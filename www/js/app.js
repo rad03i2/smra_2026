@@ -7,10 +7,12 @@ import { ROUTES } from './views.js';
 import { ROUTES2 } from './views2.js';
 import { ROUTES3 } from './views3.js';
 import { ROUTES4 } from './views4.js';
+import { ROUTES5, actions5, forms5, cloudBtn, paintCloud } from './views5.js';
+import * as SY from './sync.js';
 import * as N from './notify.js';
 import { bindForms, actions, forms } from './forms.js';
 import * as util from './util.js';
-import { initFx, sfx } from './fx.js';
+import { initFx, sfx, wireTapSounds } from './fx.js';
 import * as M from './model.js';
 import * as calc from './calc.js';
 import * as parser from './parser.js';
@@ -24,10 +26,14 @@ import * as SH from './share.js';
 import * as V from './voice.js';
 import * as RC from './receipt.js';
 import * as S3 from './sheets3.js';
+import { bindRecButton } from './rec.js';
 
 Object.keys(ROUTES2).forEach((k) => { ROUTES[k] = ROUTES2[k]; });
 Object.keys(ROUTES3).forEach((k) => { ROUTES[k] = ROUTES3[k]; });
 Object.keys(ROUTES4).forEach((k) => { ROUTES[k] = ROUTES4[k]; });
+Object.keys(ROUTES5).forEach((k) => { ROUTES[k] = ROUTES5[k]; });
+Object.keys(actions5).forEach((k) => { actions[k] = actions5[k]; });
+Object.keys(forms5).forEach((k) => { forms[k] = forms5[k]; });
 const $ = (id) => document.getElementById(id);
 const html = document.documentElement;
 const Cap = window.Capacitor || null;
@@ -134,7 +140,7 @@ function topbar(v, r) {
     ? `<button class="tb-btn" data-act="nav-back" aria-label="رجوع">${icon('arrow-right')}</button>` : '';
   const tools = v.tools != null ? v.tools : v.back || v.bare ? '' :
     (r.name === 'home' ? `<button class="tb-btn" data-act="hide-amt" aria-label="إخفاء المبالغ">${icon(store.getSettings().hideAmounts ? 'eye-off' : 'eye')}</button>` : '') +
-    `<button class="tb-btn" data-act="search" aria-label="بحث شامل">${icon('search')}</button>` +
+    cloudBtn() + `<button class="tb-btn" data-act="search" aria-label="بحث شامل">${icon('search')}</button>` +
     bellBtn();
   $('top').innerHTML = `<div class="topbar">${v.bare ? '<span style="width:8px"></span>' : backBtn}<div class="title">${esc(v.title || '')}</div>${tools}</div>`;
 }
@@ -148,11 +154,16 @@ function tabsHtml() {
 
 // أول تشغيل بلا بيانات ← شاشة الترحيب
 function needsWelcome() {
+  if (SY.connected() && !SY.isManager()) return false; // المساعد لا يُعدّ المحل
   return !store.getSettings().onboarded && !store.all('movements').length && !store.all('customers').length;
 }
 function render() {
   const r = parseRoute();
-  if (r.name !== 'welcome' && needsWelcome()) {
+  // الحسابات (إصدار 10): بلا جلسة ← الدخول؛ قبل أول سحب ← انتظار التحميل
+  const gate = SY.gateRequired() ? 'login' : SY.loading() ? 'cloud-wait' : '';
+  if (gate && r.name !== gate) { location.replace('#/' + gate); return; }
+  if (!gate && (r.name === 'login' || r.name === 'cloud-wait')) { stack.length = 0; location.replace('#/'); return; }
+  if (!gate && r.name !== 'welcome' && needsWelcome()) {
     location.replace('#/welcome');
     return;
   }
@@ -166,6 +177,7 @@ function render() {
   const changed = r.key !== lastKey;
   topbar(v, r);
   html.classList.toggle('bare', !!v.bare);
+  html.classList.toggle('home-top', r.name === 'home');
   const view = $('view');
   // التابلت العريض (المرحلة 4): القائمة بجانب التفاصيل للزبائن والمعامل
   const split = wideSplit(r, v);
@@ -245,11 +257,18 @@ actions['nav-back'] = () => back();
 async function boot() {
   $('tabs').innerHTML = tabsHtml();
   ui.initUi();
-  initFx();
+  initFx(); wireTapSounds(); bindRecButton(); V.prepare();
   bindForms(ctx);
   await Promise.all([store.open(), ui.loadSprite()]);
   LK.initLock(ctx);
   store.on(() => schedule(true));
+  SY.onStatus(() => { paintCloud(); if (/^#\/(cloud-wait|account)/.test(location.hash)) schedule(true); });
+  SY.onSessionLost(() => { toast('انتهت الجلسة، سجّل الدخول من جديد', { kind: 'err' }); schedule(); });
+  SY.onRemoteLogs((logs) => {
+    const l = logs[logs.length - 1];
+    toast(`${l.by}: ${l.text}` + (logs.length > 1 ? ` (+${logs.length - 1})` : ''), { icon: 'cloud-down', ms: 4000 });
+  });
+  SY.start();
   applyTheme();
   window.addEventListener('hashchange', () => schedule());
   render();
@@ -277,7 +296,7 @@ async function boot() {
 }
 
 // للاختبار (Playwright): البذر السريع والتحقق من الأرقام
-window.__app = { store, ui, util, ctx, actions, forms, isNative, M, calc, parser, sheets, BK, BC, sfx, N, LK, UP, PR, SH, V, RC, S3 };
+window.__app = { store, ui, util, ctx, actions, forms, isNative, M, calc, parser, sheets, BK, BC, sfx, N, LK, UP, PR, SH, V, RC, S3, SY };
 
 boot().catch((e) => {
   console.error(e);

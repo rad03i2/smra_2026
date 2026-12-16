@@ -195,7 +195,7 @@ export function countWord(n, forms) {
 export const DAY_FORMS = ['يوم واحد', 'يومان', 'أيام', 'يومًا'];
 
 // «اليوم» / «أمس» / «قبل يومين» / «قبل 5 أيام» / «قبل 12 يومًا»
-const WEEKDAYS = ['الأحد', 'الاثنين', 'الثلاثاء', 'الأربعاء', 'الخميس', 'الجمعة', 'السبت'];
+export const WEEKDAYS = ['الأحد', 'الاثنين', 'الثلاثاء', 'الأربعاء', 'الخميس', 'الجمعة', 'السبت'];
 // يوم قادم أو ماضٍ للتذكيرات: «اليوم» «غدًا» «الخميس» «أمس» أو التاريخ
 export function whenDay(ms, ref) {
   const d = daysBetween(ref == null ? Date.now() : ref, ms);

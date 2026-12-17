@@ -7,7 +7,8 @@ import * as store from './store.js';
 import * as M from './model.js';
 import { receiptSheet } from './sheets3.js';
 import { printMove } from './print.js';
-import { RECEIPT_KINDS } from './receipt.js';
+import { RECEIPT_KINDS, moveDescription } from './receipt.js';
+import * as SH from './share.js';
 import { initDims, typeField, locField, bindDims, dimsOf, avail as availOf, transferSheet } from './dims.js';
 import { KIND, kindOf, describe, toastText, bottles, empties as emptiesW } from './kinds.js';
 
@@ -830,7 +831,8 @@ export function editMove(m) {
 export async function deleteMove(m, after) {
   const ok = await confirmBox({ title: 'حذف الحركة؟', text: 'يمكنك التراجع خلال 6 ثوانٍ، أو استرجاعها لاحقًا من سلة المحذوفات.', ok: 'حذف', danger: true });
   if (!ok) return false;
-  const r = await M.removeMove(m.id);
+  let r;
+  try { r = await M.removeMove(m.id); } catch (e) { fail(e.message); return false; }
   sfx.play('undo');
   haptic('medium');
   toast('حُذفت الحركة', { undo: () => store.undo(r.undo) });
@@ -867,7 +869,7 @@ export function detailSheet(id) {
   if (m.note) row('ملاحظة', esc(m.note));
   if (m.cmdText) row('سُجّلت من «سجّل»', `«${esc(m.cmdText)}»`);
   const aft = M.ix().after[m.id];
-  if (aft && m.customerId && !m.deleted) row('رصيده بعد الحركة', `${fmtMoney(aft.B)} · أمانة ${fmtNum(aft.H)}`);
+  if (aft && m.customerId && !m.deleted) row('رصيده بعد الحركة', `${aft.B < 0 ? 'له ' : 'عليه '}${fmtMoney(Math.abs(aft.B))} · أمانة ${fmtNum(Math.max(0,aft.H))}`);
   const body = `<div class="dt-head"><span class="ri ${k.c}">${icon(k.icon)}</span><div><b>${esc(k.label)}</b><span>${esc(describe(m, who))}</span></div></div>` +
     (m.deleted ? `<div class="note warn">${icon('trash')}<span>هذه الحركة محذوفة</span></div>` : '') +
     `<div class="kvs">${rows.join('')}</div>`;
@@ -875,15 +877,17 @@ export function detailSheet(id) {
     ? `<button class="btn primary block big" data-restore>${icon('restore')}استرجاع</button>`
     : (m.customerId && RECEIPT_KINDS.indexOf(m.kind) >= 0 && !m.opening
       ? `<div class="btn-row" style="margin-bottom:8px"><button class="btn big" data-rcpt>${icon('receipt')}الوصل</button><button class="btn big" data-print>${icon('printer')}طباعة</button></div>` : '') +
+      `<button class="btn block" style="margin-bottom:8px" data-share-description>${icon('share')}مشاركة الوصف</button>` +
       `<div class="btn-row"><button class="btn big" data-edit>${icon('edit')}تعديل</button><button class="btn big danger-t" data-del>${icon('trash')}حذف</button></div>`;
   return openSheet({
     title: 'تفاصيل الحركة', body, foot,
     onOpen(el, sheet) {
       el.addEventListener('click', async (e) => {
         if (e.target.closest('[data-href]')) { sheet.close('nav'); return; }
-        const t = e.target.closest('[data-edit],[data-del],[data-restore],[data-rcpt],[data-print]');
+        const t = e.target.closest('[data-edit],[data-del],[data-restore],[data-rcpt],[data-print],[data-share-description]');
         if (!t) return;
-        if (t.hasAttribute('data-rcpt')) { sheet.close('receipt'); receiptSheet(m.id); }
+        if (t.hasAttribute('data-share-description')) { try { await SH.shareText(moveDescription(m)); } catch(e) { fail(e.message); } }
+        else if (t.hasAttribute('data-rcpt')) { sheet.close('receipt'); receiptSheet(m.id); }
         else if (t.hasAttribute('data-print')) { t.disabled = true; await printMove(m.id); t.disabled = false; }
         else if (t.hasAttribute('data-edit')) { sheet.close('edit'); editMove(m); }
         else if (t.hasAttribute('data-del')) { await deleteMove(m, () => sheet.close('deleted')); }

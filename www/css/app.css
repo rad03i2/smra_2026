@@ -950,6 +950,7 @@ html.home-top #top { background-image: var(--hero-h); box-shadow: none; }
 
 /* نافذة «سجّل» عند الضغط المطوّل فقط. يظل شريط التنقّل واضحًا خلف النافذة. */
 html.rec-open #tabs { z-index: 61; pointer-events: none; }
+html.rec-open #tabs .tab-rec { pointer-events: auto; touch-action: none; }
 .scrim.rec-backdrop { background: rgba(4, 20, 14, .30); }
 .sheet.rec-floating {
   --space-b: calc(var(--tab-h) + var(--safe-b) + 38px);
@@ -1070,3 +1071,49 @@ html.auth-screen #view > .wrap { padding: 0; max-width: none; margin: 0; }
   .auth-welcome { margin-top: 19px; }
   .auth-welcome h1 { font-size: 1.7rem; }
 }
+
+/* تفاصيل الزبون والمخزون — نفس الألوان، مع ترتيب أوضح للمعلومات */
+.customer-overview { border-radius: 22px; background: var(--surface); padding: 15px; box-shadow: var(--shadow); border: 1px solid var(--line); }
+.customer-overview .c-head { margin: 0 0 14px; padding: 4px 2px; }
+.customer-overview .bal { margin: 0; border-radius: 17px; box-shadow: none; }
+.customer-actions { margin-top: 20px; }
+.customer-actions .acts4 { margin-top: 10px; }
+.customer-actions .acts2 .btn { min-height: 45px; background: var(--surface); border: 1px solid var(--line); border-radius: 13px; }
+.customer-detail .stats { border: 1px solid var(--line); border-radius: 17px; padding: 15px 6px; }
+.stock-banner { display: flex; justify-content: space-between; align-items: center; padding: 21px 18px; margin-bottom: 14px; border-radius: 22px; background: var(--hero); color: white; }
+.stock-banner span { font-size: .88rem; color: #def9ee; }
+.stock-banner b { display: block; font-size: 2rem; margin-top: 4px; }
+.stock-banner small { font-size: .88rem; font-weight: 600; }
+.stock-emblem { width: 66px; height: 66px; border-radius: 20px; background: rgba(255,255,255,.17); display: flex; justify-content:center; align-items:center; }
+.stock-emblem .ic { width: 40px; height:40px; }
+.stock-grid.refreshed .sc { border: 1px solid var(--line); border-radius: 18px; box-shadow: none; }
+html.rec-open #tabs .tab-rec { -webkit-user-select: none; user-select: none; }
+
+/* Fresh account only: never flash fictional zero balances or loading copy. */
+.sync-skeleton { height:9px; width:65%; border-radius:9px; background:currentColor; opacity:.12; }
+.sync-placeholder { margin:14px 0; padding:18px; border:1px solid var(--line); border-radius:16px; display:grid; gap:20px; }
+.sync-placeholder .sync-skeleton:nth-child(2) { width:85%; }
+.sync-placeholder .sync-skeleton:nth-child(3) { width:48%; }
+
+/* كشف الحساب: بطاقة سريعة ونسخة الطباعة تبقى منفصلة. */
+.statement-preview { margin:12px 0 16px; border:1px solid var(--line); border-radius:20px; overflow:hidden; background:var(--surface); }
+.statement-brand { display:flex; align-items:center; padding:18px; background:var(--hero); color:#fff; }
+.statement-mark { display:flex; justify-content:center; align-items:center; width:46px; height:46px; background:rgba(255,255,255,.17); border-radius:14px; margin-left:12px; }
+.statement-mark .ic { width:29px; height:29px; }
+.statement-brand b { display:block; font-size:1.23rem; }
+.statement-brand span:not(.statement-mark) { display:block; font-size:.8rem; color:#e1f6ea; }
+.statement-person { padding:16px 16px 12px; }
+.statement-person h3 { font-size:1.2rem; }
+.statement-person span { font-size:.81rem; color:var(--ink2); }
+.statement-summary { display:grid; grid-template-columns:1.45fr 1fr; gap:8px; margin:0 14px 14px; }
+.statement-summary div { border-radius:12px; background:var(--surface2); padding:12px 10px; }
+.statement-summary span { display:block; color:var(--ink2); font-size:.78rem; }
+.statement-summary b { display:block; font-size:.94rem; margin-top:5px; }
+.statement-history { padding:0 14px 12px; }
+.statement-history-title { display:flex; align-items:center; justify-content:space-between; padding:12px 0 8px; border-top:1px solid var(--line); }
+.statement-history-title span,.statement-date { color:var(--ink2); font-size:.75rem; }
+.statement-entry { display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:center; gap:12px; border-bottom:1px solid var(--line); padding:11px 0; }
+.statement-entry b { display:block; font-size:.86rem; overflow-wrap:break-word; }
+.statement-entry > span { font-size:.8rem; font-weight:700; max-width:120px; text-align:left; }
+.statement-history .btn { margin-top:12px; }
+.statement-credit { padding:12px 8px; text-align:center; background:var(--surface2); color:var(--ink2); font-size:.75rem; }

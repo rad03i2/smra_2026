@@ -151,7 +151,7 @@ function topbar(v, r) {
     ? `<button class="tb-btn" data-act="nav-back" aria-label="رجوع">${icon('arrow-right')}</button>` : '';
   const tools = v.tools != null ? v.tools : v.back || v.bare ? '' :
     (r.name === 'home' ? `<button class="tb-btn" data-act="hide-amt" aria-label="${store.getSettings().hideAmounts ? 'إظهار المبالغ' : 'إخفاء المبالغ'}">${icon(store.getSettings().hideAmounts ? 'eye-off' : 'eye')}</button>` : '') +
-    cloudBtn() + `<button class="tb-btn" data-act="search" aria-label="بحث شامل">${icon('search')}</button>` +
+    `<button class="tb-btn" data-act="search" aria-label="بحث شامل">${icon('search')}</button>` +
     bellBtn();
   const markup = `<div class="topbar">${v.bare ? '<span style="width:8px"></span>' : backBtn}<div class="title">${esc(v.title || '')}</div>${tools}</div>`;
   if (markup !== lastTop) { $('top').innerHTML = markup; lastTop = markup; }
@@ -178,6 +178,7 @@ function render(soft) {
   let target = '';
   if (auth) target = 'login';
   else if (loading || r.name === 'login' || r.name === 'cloud-wait' || (SY.connected() && r.name === 'welcome')) target = 'home';
+  else if (r.name === 'types') target = 'stock';
   else if (r.name !== 'welcome' && needsWelcome()) target = 'welcome';
   if (target && r.name !== target) {
     stack.length = 0;
@@ -298,10 +299,19 @@ async function boot() {
     }
     schedule(true);
   });
-  SY.onStatus(() => { paintCloud(); if (SY.loading()) schedule(true); });
+  let conflictShown = false;
+  SY.onStatus(() => {
+    paintCloud();
+    if (SY.loading()) schedule(true);
+    const s=SY.status(), conflict=s.err.indexOf('تعارض في رصيد')===0;
+    if(conflict && !conflictShown) toast(s.err,{kind:'err',ms:8000,onTap:()=>ctx.go('#/account')});
+    if(conflict || s.state==='ok') conflictShown=conflict;
+  });
   SY.onSessionLost(() => { while (ui.closeTopSheet()) {} toast('انتهت الجلسة، سجّل الدخول من جديد', { kind: 'err' }); schedule(); });
   SY.onRemoteLogs((logs) => {
+    logs.forEach(l => N.activityLog(l));
     const l = logs[logs.length - 1];
+    if (document.hidden) return;
     toast(`${l.by}: ${l.text}` + (logs.length > 1 ? ` (+${logs.length - 1})` : ''), { icon: 'cloud-down', ms: 4000 });
   });
   window.addEventListener('hashchange', () => { if (location.hash !== lastHash) schedule(); });

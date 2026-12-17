@@ -1,6 +1,6 @@
 // شيت «سجّل» (القسم 9.1): حقل نص + معاينة حيّة مع كل حرف + شرائح الاختيار + تأكيد بضغطة (لا تسجيل بلا تأكيد).
 // بعد التأكيد تُغلق النافذة عند نجاح الحفظ. سجل آخر 20 أمرًا (سهم للأعلى أو شرائح «آخر الأوامر»).
-import { icon, toast, openSheet, confirmBox } from './ui.js';
+import { icon, toast, openSheet, confirmBox, topSheet as uiTop } from './ui.js';
 import { cleanTranscript } from './voice-model.js';
 import * as V from './voice.js';
 import { esc, fmtNum, fmtMoney, normAr, now, toLatin } from './util.js';
@@ -312,6 +312,7 @@ export function recSheet(prefill, opts) {
         const mv = Object.assign({}, cur.mv, { cmdText: text });
         ok.disabled = true;
         saving = true;
+        el.dataset.saving = '1';
         inp.blur();
         try {
           const res = await M.record(mv, cur.opts);
@@ -335,6 +336,7 @@ export function recSheet(prefill, opts) {
           });
         } catch (err) {
           saving = false;
+          delete el.dataset.saving;
           ok.disabled = false;
           toast('تعذّر الحفظ: ' + err.message, { kind: 'err' });
         }
@@ -496,6 +498,11 @@ export function bindRecButton() {
     try { button.setPointerCapture(p.id); } catch (err) { /* WebView قديم */ }
     p.timer = setTimeout(() => {
       if (press !== p || document.hidden) return;
+      const existing = uiTop();
+      if (existing && existing.el.classList.contains('rec-sheet')) {
+        if (existing.el.dataset.saving === '1') return;
+        existing.close('repeat');
+      } else if (existing) return;
       p.held = true;
       recSheet('', { voice: true, hold: p });
     }, 260);

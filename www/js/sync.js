@@ -1,5 +1,5 @@
 // الحسابات والمزامنة مع Supabase (دوال RPC فقط — انظر supabase/schema.sql). على نمط تطبيق المولدة (taha).
-// - عند أول دخول للمدير من نسخة محلية تُرحّل بيانات الهاتف إلى المساحة الفارغة.
+// - عند أول دخول نعتمد السحابة فقط؛ لا رفع لدفتر محلي غير مرتبط بالحساب.
 // - الجلسة المحفوظة تسمح بالعمل دون اتصال، وتبقى التغييرات معلّقة حتى نجاح الرفع.
 // - السحب قبل الرفع دائمًا، ولا رفع قبل اكتمال أول سحب. الأحدث (updatedAt) يفوز لكل سجل.
 // - قناة Realtime (Broadcast) إشارة بلا بيانات بعد كل رفع ليسحب الآخرون فورًا، مع استطلاع احتياطي.
@@ -42,6 +42,7 @@ const MSG = {
   'manager only': 'هذه العملية للمدير فقط',
   'cannot delete manager': 'لا يمكن حذف حساب المدير',
   forbidden: 'انتهت الجلسة، سجّل الدخول من جديد',
+  'ledger conflict': 'تعارض في رصيد المخزون أو الدين بعد المزامنة. راجع آخر الحركات؛ عملك المعلّق محفوظ ولم يُرفع.',
   'Could not find the function': 'قاعدة البيانات تحتاج تحديثًا: شغّل ملف schema.sql في Supabase',
   PGRST202: 'قاعدة البيانات تحتاج تحديثًا: شغّل ملف schema.sql في Supabase',
 };
@@ -105,28 +106,21 @@ function hasLocalData() {
     S.TABLES.some((t) => t !== 'cylTypes' && S.allRaw(t).length) || S.allRaw('cylTypes').length > 1;
 }
 
-async function attachAccount(r) {
+async function attachAccount(r, opt) {
   const cfg = { token: r.token, user: r.user };
   const previous = S.syncState().resumeUser;
-  if (previous) {
+  // Only unsent changes associated with this exact authenticated account may be resumed.
+  if (previous && S.pendingCount()) {
     if (previous !== r.user.id) throw new Error('توجد تغييرات معلّقة. ادخل بالحساب السابق لمزامنتها أولًا.');
     await S.setSyncCfg(cfg);
     return;
   }
-  if (hasLocalData()) {
-    if (r.user.role !== 'manager') throw new Error('توجد بيانات محل على هذا الهاتف. سجّل دخول المدير أولًا لنقلها.');
-    // نرفض دمج دفترين مختلفين تلقائيًا. عند انقطاع الاتصال يبقى الدفتر المحلي كما هو.
-    let page;
-    try {
-      page = await rpc('sync_pull', { p_token: r.token, p_since: '1970-01-01T00:00:00Z' });
-    } catch (e) { throw new Error(friendly(e)); }
-    if (!page || page.n !== 0 || !Array.isArray(page.items) || page.items.length) {
-      throw new Error('توجد بيانات على الهاتف وفي السحابة. حُفظت نسخة الهاتف كما هي لتجنّب تكرار الحركات. راجع النسخة الاحتياطية قبل الدمج.');
+  if (!previous && hasLocalData()) {
+    // Old unowned/demo data never enters the cloud, even if the cloud is empty.
+    if (!opt || !opt.confirmLegacy || !(await opt.confirmLegacy())) {
+      throw new Error('توجد بيانات قديمة أو تجريبية على الهاتف. لم تُرفع إلى السحابة ولم تُحذف.');
     }
-    await S.importLocalSession(cfg);
-    return;
   }
-  // جهاز جديد بلا سجلات. أزل نوع القنينة الافتراضي وحده قبل استلام نسخة المحل.
   await S.wipeAll();
   await S.setSyncCfg(cfg);
 }
@@ -140,7 +134,7 @@ export async function login(username, password, opt) {
   if (!r || r.error || !r.token || !r.user || !r.user.id || !r.user.active || !['manager','helper'].includes(r.user.role)) {
     throw new Error(friendly(new Error((r && r.error) || 'bad credentials')));
   }
-  try { await attachAccount(r); } catch (e) {
+  try { await attachAccount(r, opt); } catch (e) {
     await rpc('logout', { p_token: r.token }, 4000).catch(() => {});
     throw e;
   }
@@ -221,6 +215,8 @@ async function pull(token) {
 }
 async function push(token) {
   if (!S.syncState().ready) return;
+  try { S.checkPendingLedger(); }
+  catch(e) { throw new Error('ledger conflict: '+e.message); }
   for (let guard = 0; guard < 60; guard++) {
     if (!cfg() || cfg().token !== token) return;
     const items = S.dirtyItems(300);
@@ -283,7 +279,7 @@ const rt = (() => {
     if (ws) { const w = ws; ws = null; w.onclose = null; w.onerror = null; try { w.close(); } catch (e) { /* لا شيء */ } }
   };
   const open = () => {
-    if (ws || !connected() || !cfg().user.ws || document.hidden || typeof WebSocket === 'undefined') return;
+    if (ws || !connected() || !cfg().user.ws || typeof WebSocket === 'undefined') return;
     try { ws = new WebSocket(URL0.replace(/^http/, 'ws').replace(/\/$/, '') + '/realtime/v1/websocket?apikey=' + encodeURIComponent(KEY0) + '&vsn=1.0.0'); } catch (e) { ws = null; return; }
     const me = ws;
     me.onopen = () => {
@@ -309,7 +305,7 @@ const rt = (() => {
 
 /* ───── التشغيل التلقائي ───── */
 let pushTimer = null, ticks = 0, started = false;
-const POLL_MS = 4000;
+const POLL_MS = 2000;
 export function start() {
   if (!available() || started) return;
   started = true;
@@ -318,16 +314,15 @@ export function start() {
     if (S.pendingCount()) { clearTimeout(pushTimer); pushTimer = setTimeout(syncNow, 300); notify(); }
   });
   setInterval(() => {
-    if (document.hidden || !connected()) return;
+    if (!connected()) return;
     if (skip > 0) { skip--; return; }
     ticks++;
-    if (!rt.joined || ticks % 4 === 0) syncNow();
-    if (ticks % 15 === 0) refreshMe();
+    if (!rt.joined || ticks % 8 === 0) syncNow();
+    if (ticks % 30 === 0) refreshMe();
     if (!rt.joined) rt.open();
   }, POLL_MS);
   document.addEventListener('visibilitychange', () => {
-    if (document.hidden) rt.close();
-    else if (connected()) { skip = 0; rt.open(); syncNow(); }
+    if (!document.hidden && connected()) { skip = 0; rt.open(); syncNow(); }
   });
   window.addEventListener('online', () => { skip = 0; rt.open(); syncNow(); });
   window.addEventListener('offline', () => { rt.close(); set({ state: 'offline', err: '' }); });

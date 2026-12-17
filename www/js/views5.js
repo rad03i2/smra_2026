@@ -5,6 +5,7 @@ import { esc, fmtNum } from './util.js';
 import * as store from './store.js';
 import * as SY from './sync.js';
 import { sfx, haptic } from './fx.js';
+import * as BK from './backup.js';
 
 const q = (el, s) => el.querySelector(s);
 const ago = (sec) => {
@@ -42,7 +43,7 @@ function statusLine() {
   if (s.state === 'offline') return { c: 'c-amber', ic: 'cloud-off', t: 'بلا إنترنت', sub: 'تعمل عادي، وكل ما تسجّله يُرفع وحده حين يعود الاتصال' };
   if (s.state === 'err') return { c: 'c-red', ic: 'alert', t: 'تعذّرت المزامنة', sub: s.err + ' — ستُعاد المحاولة تلقائيًا' };
   if (s.pending) return { c: 'c-blue', ic: 'cloud-up', t: 'بانتظار الرفع', sub: '' };
-  return { c: 'c-green', ic: 'cloud-check', t: 'كل شيء محفوظ في السحابة', sub: s.at ? 'آخر مزامنة ' + new Date(s.at).toLocaleTimeString('ar-IQ-u-nu-latn', { hour: 'numeric', minute: '2-digit' }) : '' };
+  return { c: 'c-green', ic: 'cloud-check', t: 'آخر مزامنة', sub: s.at ? new Date(s.at).toLocaleTimeString('ar-IQ-u-nu-latn', { hour: 'numeric', minute: '2-digit' }) : 'بانتظار المزامنة الأولى' };
 }
 function syncCard() {
   const l = statusLine();
@@ -90,12 +91,12 @@ function cloudWait(p, ctx) {
   const bad = s.state === 'err' || s.state === 'offline';
   // الرئيسية تظهر منذ توثيق الحساب، والأرقام الحقيقية تُعرض عند اكتمال السحب الأول.
   const cards = [['cash','نقد اليوم'],['debt','ديون الزبائن'],['tank','ممتلئ'],['tank-o','قشر']].map(([ic,label]) =>
-    `<div class="stat"><div class="lbl"><span class="si">${icon(ic)}</span>${label}</div><div class="val">—</div><div class="sub">بانتظار البيانات</div></div>`).join('');
+    `<div class="stat"><div class="lbl"><span class="si">${icon(ic)}</span>${label}</div><div class="val">—</div><div class="sync-skeleton" aria-hidden="true"></div></div>`).join('');
   const html = `<div class="hero flush"><div class="hero-date">أهلًا ${esc(SY.user() ? SY.user().display : '')}</div><div class="hero-grid">${cards}</div></div>` +
     (bad ? `<div class="note bad">${icon('alert')}<span>${esc(s.err || 'لا يوجد اتصال بالإنترنت')} — نحتاج أول مزامنة لعرض الأرصدة الصحيحة.</span></div>` +
       `<div class="btn-row" style="margin-top:12px"><button class="btn primary big" data-act="sb-sync">${icon('refresh')}أعد المحاولة</button>` +
       '<button class="btn big" data-act="sb-logout">خروج</button></div>' :
-      '<div class="card cloud-wait" role="status"><div class="spin"></div><b>جارٍ استلام دفتر المحل لأول مرة…</b><p class="faint">ستظهر أرقامك فور اكتمال المزامنة.</p></div>');
+      '<div class="sync-placeholder" role="status" aria-label="تحميل البيانات"><div class="sync-skeleton"></div><div class="sync-skeleton"></div><div class="sync-skeleton"></div></div>');
   return { tab: 'home', title: 'وكيل الغاز', tools: '', html };
 }
 
@@ -111,9 +112,7 @@ function account(p, ctx) {
   let html = `<div class="card acc-me"><span class="av">${esc((u.display || '?').charAt(0))}</span>` +
     `<span class="am"><b>${esc(u.display || '')}</b><span dir="ltr">${esc(u.username || '')}</span></span><span class="role-chip${mgr ? ' mgr' : ''}">${roleName(u.role)}</span></div>` +
     `<div class="list" style="margin-top:12px"><div id="acc-sync">${syncCard()}</div></div>` +
-    `<div class="btn-row" style="margin-top:12px"><button class="btn primary big" data-act="sb-sync">${icon('refresh')}زامن الآن</button>` +
-    `<button class="btn big" data-act="sb-logout">${icon('logout')}خروج</button></div>` +
-    `<div class="note info" style="margin-top:12px">${icon('shield')}<span>البيانات محفوظة في السحابة. الجهاز يحتفظ بنسخة للعمل بلا إنترنت فقط، وتُمسح عند الخروج.</span></div>`;
+    '';
   if (mgr) {
     const team = SY.teamList();
     if (!team && !teamLoading && !teamError) {
@@ -233,7 +232,12 @@ export const forms5 = {
     const st = ctx.state('login');
     st.username = (data.username || '').trim();
     if (!st.username || !data.password) { st.err = 'اكتب اسم المستخدم وكلمة المرور'; ctx.schedule(); return; }
-    return submitAuth(ctx, () => SY.login(st.username, data.password, { background: true }), form);
+    return submitAuth(ctx, () => SY.login(st.username, data.password, { background: true, confirmLegacy: async () => {
+      const yes = await confirmBox({title:'بيانات قديمة على الهاتف',text:'قد تكون بيانات تجريبية أو قديمة وتؤثر على حسابات المحل. سنحفظ نسخة احتياطية منفصلة ثم نعتمد دفتر السحابة فقط. لن تُرفع البيانات القديمة.',ok:'اعتماد بيانات السحابة'});
+      if (!yes) return false;
+      await BK.makeInternal('restore');
+      return true;
+    } }), form);
   },
 };
 

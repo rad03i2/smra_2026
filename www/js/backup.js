@@ -235,6 +235,7 @@ export async function readPicked(file) {
 
 /** mode: 'replace' | 'merge'. تُؤخذ نسخة «قبل الاستعادة» أولًا. ← { point, added, updated } */
 export async function applyRestore(r, mode) {
+  if (store.syncState().cfg) throw new Error('الاستعادة المحلية معطلة للحساب السحابي لحماية الدفتر من البيانات القديمة والتجريبية.');
   let point = null;
   if (hasData()) point = await makeInternal('restore');
   if (mode === 'replace') {

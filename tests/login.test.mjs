@@ -12,7 +12,11 @@ const { ROUTES5, forms5 } = await import('../www/js/views5.js');
 const state = {};
 const ctx = { state: (k, init) => state[k] || (state[k] = init || {}), schedule() {} };
 const calls = [], uploaded = [];
-let deny = false, nonempty = false, offline = false;
+let deny = false, offline = false;
+const cloud = new Map();
+const seed = { kind: "customers", id:"real-c", data:{id:"real-c",name:"زبون السحابة",updatedAt:1,createdAt:1} };
+const movement = {kind:"movements",id:"real-m",data:{id:"real-m",kind:"debt",customerId:"real-c",amount:5000,at:1,createdAt:1,updatedAt:1}};
+cloud.set("customers:real-c",seed); cloud.set("movements:real-m",movement);
 const manager = { display: 'مدير', username: 'owner@example.org', role: 'manager', active: true, id: 'owner', ws: 'demo' };
 const supervisor = { display: 'مشرف', username: 'staff', role: 'helper', active: true, id: 'worker', ws: 'demo' };
 const json = value => ({ ok: true, text: async () => JSON.stringify(value) });
@@ -30,9 +34,9 @@ globalThis.fetch = async (url, args) => {
   }
   if (action === 'sync_pull') {
     if (offline) throw new TypeError('offline');
-    return json(nonempty ? { n: 1, items: [{ kind: 'settings', data: { updatedAt: 1 } }] } : { n: 0, items: [] });
+    return json({ n: cloud.size, items: Array.from(cloud.values()) });
   }
-  if (action === 'sync_push') { uploaded.push(...body.p_items); return json(body.p_items.length); }
+  if (action === 'sync_push') { uploaded.push(...body.p_items); body.p_items.forEach(x=>cloud.set(x.kind+':'+x.id,x)); return json(body.p_items.length); }
   if (action === 'users_list') return json([manager, supervisor]);
   if (action === 'user_create') return json(supervisor);
   if (['heartbeat','logout','user_update'].includes(action)) return json(true);
@@ -52,52 +56,44 @@ test('الدخول المباشر يعرض حقلين فقط ولا يتطلب �
   assert.deepEqual(calls, []);
 });
 
-test('الدخول غير الناجح والمشرف وتعذر الاتصال واختلاف الدفتر لا تمسح بيانات الترقية', async () => {
+test('البيانات التجريبية تبقى ما لم يوافق المستخدم ولا ترفع أبدًا', async () => {
   await S.setSettings({ onboarded: true, shopName: 'محل تجريبي' });
   await M.record({ kind: 'debt', amount: 3000 }, { newCustomer: { name: 'زبون تجريبي' } });
   const snapshot = JSON.stringify(S.snapshot().data);
   deny = true;
   await assert.rejects(SY.login(manager.username,'fixture'),/غير صحيحة/);
   deny = false;
-  await assert.rejects(SY.login('staff','fixture'),/المدير/);
-  nonempty = true;
-  await assert.rejects(SY.login(manager.username,'fixture'),/تكرار الحركات/);
-  nonempty = false;
-  offline = true;
-  await assert.rejects(SY.login(manager.username,'fixture'),/اتصال/);
-  offline = false;
+  await assert.rejects(SY.login('staff','fixture'),/بيانات قديمة/);
+  await assert.rejects(SY.login(manager.username,'fixture',{confirmLegacy:async()=>false}),/بيانات قديمة/);
   assert.equal(JSON.stringify(S.snapshot().data), snapshot);
   assert.ok(SY.gateRequired());
   assert.equal(uploaded.length, 0);
 });
 
-test('أول دخول للمدير بالبريد ينقل السجلات مرة واحدة ويتيح إدارة المشرفين', async () => {
-  await forms5['sb-login']({username:' OWNER@Example.org ',password:'fixture'}, null, ctx);
+test('أول دخول للمدير يعتمد السحابة فقط ويتيح إدارة المشرفين', async () => {
+  await SY.login(' OWNER@Example.org ','fixture',{confirmLegacy:async()=>true});
   assert.ok(SY.connected() && SY.isManager() && !SY.loading());
-  assert.equal(location.hash, '#/');
-  await new Promise(resolve => setTimeout(resolve, 120));
   assert.equal(S.all('movements').length, 1);
-  assert.equal(S.all('customers').length, 1);
+  assert.equal(S.all('customers')[0].name, 'زبون السحابة');
+  assert.equal(S.all('movements')[0].amount,5000);
   assert.equal(S.pendingCount(), 0);
-  await SY.syncNow();
-  assert.deepEqual(uploaded.filter(x=>x.kind === 'movements').map(x=>x.data.amount), [3000]);
-  assert.ok(uploaded.some(x=>x.kind==='settings' && x.data.shopName==='محل تجريبي'));
+  assert.ok(!uploaded.some(x=>x.kind==='movements'||x.kind==='customers'||(x.kind==='settings' && x.data.shopName==='محل تجريبي')));
   await SY.loadTeam();
   assert.match(ROUTES5.account([],ctx).html,/إضافة مشرف/);
   await SY.createHelper({display:'مشرف',username:'staff',password:'fixture'});
   assert.equal(calls.filter(k=>k==='user_create').length,1);
 });
 
-test('تغيير كلمة المرور ثم العودة بنفس حساب المدير يحافظ على النسخة ويمنع خلط الحسابات', async () => {
-  await SY.updateUser(manager.id,{password:'changed-fixture'});
+test('التغييرات المعلقة تخص الحساب السابق فقط ولا تضيع عند انقطاع الإنترنت', async () => {
+  await M.record({kind:'debt',amount:2000,customerId:'real-c'});
+  await assert.rejects(SY.logout(), /المعلّقة/);
+  // محاكاة انتهاء جلسة المحفوظة عند وجود عمل دون اتصال
+  await S.pauseSync();
   assert.ok(SY.gateRequired());
   await assert.rejects(SY.login('staff','fixture'), /الحساب السابق/);
-  await SY.login(manager.username,'changed-fixture');
-  assert.equal(S.all('movements').length,1);
-  assert.equal(uploaded.filter(x=>x.kind==='movements').length,1);
-  await M.record({kind:'debt',amount:2000,customerId:S.all('customers')[0].id});
-  await assert.rejects(SY.logout(), /المعلّقة/);
-  await SY.syncNow();
+  await SY.login(manager.username,'fixture');
+  assert.equal(S.all('movements').length,2);
+  assert.deepEqual(uploaded.filter(x=>x.kind==='movements').map(x=>x.data.amount), [2000]);
   await SY.logout();
   assert.ok(SY.gateRequired());
 });
@@ -130,7 +126,8 @@ test('الدخول من جهاز جديد يفتح الرئيسية قبل ان�
     const loading=ROUTES5['cloud-wait']([],ctx);
     assert.equal(loading.title,'وكيل الغاز');
     assert.equal(loading.bare,undefined);
-    assert.match(loading.html,/بانتظار البيانات/);
+    assert.match(loading.html,/sync-skeleton/);
+    assert.doesNotMatch(loading.html,/جارٍ|بانتظار البيانات/);
     assert.doesNotMatch(loading.html,/الإعداد|welcome/);
     await entered;
     assert.equal(SY.loading(),true);

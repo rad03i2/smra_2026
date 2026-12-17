@@ -11,7 +11,7 @@ import { avatar } from './sheets.js';
 import * as BK from './backup.js';
 import * as UP from './update.js';
 import { profileCard } from './views5.js';
-import { locCard, typesCard } from './views4.js';
+import { locCard } from './views4.js';
 
 const DAY = 86400000;
 
@@ -154,8 +154,8 @@ function home() {
     `<span class="hd-cash">في اليد <b class="amt">${amountText(s, x.cash)}</b></span></div><div class="hero-grid">` +
     stat('cash', 'نقد اليوم', `<span class="amt">${amountText(s, t.cashIn - t.cashOut, true)}</span>`, `دخل <span class="amt">${amountText(s, t.cashIn)}</span> · خرج <span class="amt">${amountText(s, t.cashOut)}</span>`, 'data-act="today"') +
     stat('debt', 'ديون الزبائن', `<span class="amt">${amountText(s, x.debtTotal, true)}</span>`, `على ${custCount(x.debtors)}`, 'data-act="go-cust" data-f="debt"') +
-    stat('tank', 'ممتلئ', fmtNum(x.F), `حد التنبيه ${s.lowFullAlert}`, 'data-href="#/stock"', `<div class="meter"><i style="width:${lowPct}%"></i></div>`) +
-    stat('tank-o', 'قشر', fmtNum(x.E), `عند المعامل: ${fmtNum(x.AF)}`, 'data-href="#/stock"') +
+    stat('tank', 'ممتلئ', fmtNum(Math.max(0,x.F)), `حد التنبيه ${s.lowFullAlert}`, 'data-href="#/stock"', `<div class="meter"><i style="width:${lowPct}%"></i></div>`) +
+    stat('tank-o', 'قشر', fmtNum(Math.max(0,x.E)), `عند المعامل: ${fmtNum(x.AF)}`, 'data-href="#/stock"') +
     '</div></div>' +
     '<div class="cols"><div class="col-a">' + homeAlerts(x, s).replace('margin-top:0;margin-bottom:14px', 'margin-top:16px;margin-bottom:0') +
 
@@ -193,11 +193,12 @@ const FILTER_FN = {
   pinned: (c) => !!c.pinned,
   nophone: (c) => !c.phone,
 };
+const arabicSort = typeof Intl !== 'undefined' && Intl.Collator ? new Intl.Collator('ar').compare : (a,b) => a.localeCompare(b);
 const SORT_FN = {
   debt: (a, b, sa, sb) => sb.B - sa.B,
   oldest: (a, b, sa, sb) => sb.debtDays - sa.debtDays || sb.B - sa.B,
   recent: (a, b, sa, sb) => sb.lastAt - sa.lastAt,
-  alpha: (a, b) => a.name.localeCompare(b.name, 'ar'),
+  alpha: (a, b) => arabicSort(a.name,b.name),
 };
 export function custRow(c, s) {
   let end;
@@ -220,7 +221,7 @@ export function customerList(st) {
   list = list.filter((c) => (!st.region || c.regionId === st.region) && f(c, x.cust[c.id] || z));
   list = list.slice().sort((a, b) => {
     if (!!b.pinned !== !!a.pinned) return b.pinned ? 1 : -1;
-    return sf(a, b, x.cust[a.id] || z, x.cust[b.id] || z) || a.name.localeCompare(b.name, 'ar');
+    return sf(a, b, x.cust[a.id] || z, x.cust[b.id] || z) || arabicSort(a.name,b.name);
   });
   return list;
 }
@@ -332,7 +333,7 @@ function customer(p, ctx) {
   return {
     tab: 'customers', title: c.name, back: true,
     tools: `<button class="tb-btn" data-act="cust-menu" data-id="${id}" aria-label="خيارات">${icon('dots-v')}</button>`,
-    html: head + bal + held + acts + stats + note + tl,
+    html: `<div class="customer-detail"><div class="customer-overview">${head}${bal}</div>${held}<div class="customer-actions">${sectionHead('العمليات')}${acts}</div>${stats}${note}${tl}</div>`,
   };
 }
 
@@ -351,31 +352,31 @@ function stock() {
   const lastCount = Math.max(store.getSettings().lastCountAt || 0, (x.moves.filter((m) => m.kind === 'adjust').pop() || { at: 0 }).at);
   const html =
     (issues.length ? `<div class="alert red tap" data-act="check" style="margin-bottom:12px">${icon('alert')}<span>${esc(issues[0].text)}</span></div>` : '') +
-    '<div class="stock-grid">' +
-    stockCard('tank', 'c-green', 'ممتلئ', x.F, 'جاهزة للبيع', 'data-act="stock-adjust"') +
-    stockCard('tank-o', 'c-gray', 'قشر', x.E, 'فارغة في يدي', 'data-act="fac-send"') +
-    stockCard('factory', 'c-amber', 'عند المعامل', x.AF, 'أُرسلت ولم ترجع', 'data-act="fac-recv"') +
-    stockCard('users', 'c-blue', 'أمانة عند الزبائن', x.H, `عند ${custCount(x.heldCount)}`, 'data-act="go-cust" data-f="held"') +
+    '<div class="stock-banner"><div><span>المخزون الحالي</span><b>' + fmtNum(Math.max(0,x.F)) + ' <small>قنينة جاهزة للبيع</small></b></div><span class="stock-emblem">' + icon('tank') + '</span></div><div class="stock-grid refreshed">' +
+    stockCard('tank', 'c-green', 'ممتلئ', Math.max(0,x.F), 'جاهزة للبيع', 'data-act="stock-adjust"') +
+    stockCard('tank-o', 'c-gray', 'قشر', Math.max(0,x.E), 'فارغة في يدي', 'data-act="fac-send"') +
+    stockCard('factory', 'c-amber', 'عند المعامل', Math.max(0,x.AF), 'أُرسلت ولم ترجع', 'data-act="fac-recv"') +
+    stockCard('users', 'c-blue', 'أمانة عند الزبائن', Math.max(0,x.H), `عند ${custCount(x.heldCount)}`, 'data-act="go-cust" data-f="held"') +
     '</div>' +
     '<div class="card" style="margin-top:12px"><div style="display:flex;align-items:center;justify-content:space-between">' +
-    `<b>كل القناني التي أملكها</b><b class="num" style="font-size:1.3rem">${fmtNum(x.owned)}</b></div>` +
+    `<b>كل القناني التي أملكها</b><b class="num" style="font-size:1.3rem">${fmtNum(Math.max(0,x.owned))}</b></div>` +
     `<div class="bar4"><i style="width:${w(x.F)};background:var(--green)"></i><i style="width:${w(x.E)};background:var(--gray)"></i>` +
     `<i style="width:${w(x.AF)};background:var(--amber)"></i><i style="width:${w(x.H)};background:var(--blue)"></i></div>` +
     '<p class="faint" style="font-size:.82rem;margin-top:8px">هذا الرقم ثابت إلا عند الشراء أو التلف أو الجرد.' +
     ` ${lastCount ? 'آخر جرد ' + esc(relDays(lastCount)) + '.' : 'لم تُجرِ جردًا بعد.'}</p></div>` +
-    locCard() + typesCard() +
+    locCard() +
     `<div class="section"><div class="btn-row"><button class="btn" data-act="stock-adjust">${icon('list')}جرد فعلي</button>` +
     `<button class="btn" data-act="stock-purchase">${icon('plus')}شراء قناني</button></div>` +
     `<div class="btn-row" style="margin-top:10px"><button class="btn" data-act="stock-damage">${icon('alert')}تلف/فقد</button>` +
     `<button class="btn" data-act="check">${icon('shield')}فحص الأرقام</button></div>` +
-    `<div class="btn-row" style="margin-top:10px"><button class="btn" data-href="#/types">${icon('types')}${M.multi() || M.useWh() ? 'الأنواع والمخزن' : 'أنواع القناني / مخزن'}</button></div></div>` +
+    "</div>" +
     `<div class="section">${sectionHead('المعامل', facs.length ? '<button class="link" data-href="#/factories">الكل</button>' : '')}` +
     (facs.length ? '<div class="list">' + facs.map((f) => {
       const fs = M.fstat(f.id);
       const bal = fs.FB > 0 ? `<span class="t-red">علينا له ${fmtNum(fs.FB)}</span>` : (fs.FB < 0 ? `<span class="t-blue">لنا عنده ${fmtNum(-fs.FB)}</span>` : 'الحساب صافٍ');
       return `<div class="row tap" data-href="#/factory/${f.id}"><span class="ri c-amber">${icon('factory')}</span>` +
         `<span class="rt"><b>${esc(f.name)}</b><span>${bal}</span></span>` +
-        `<span class="re"><b class="num">${fmtNum(fs.AF)}</b>&nbsp;<span class="faint" style="font-size:.75rem">قشرة عنده</span></span></div>`;
+        `<span class="re"><b class="num">${fmtNum(Math.max(0,fs.AF))}</b>&nbsp;<span class="faint" style="font-size:.75rem">قشرة عنده</span></span></div>`;
     }).join('') + '</div>'
       : `<div class="card">${emptyState('factory', 'لا معامل بعد', 'أضف المعمل عند أول إرسال قشر.', `<button class="btn primary" data-act="fac-send">${icon('truck-send')}إرسال قشر</button>`)}</div>`) + '</div>' +
     (held.length ? `<div class="section">${sectionHead('الأمانات عند الزبائن')}<div class="list">` +
@@ -407,7 +408,6 @@ function more(p, ctx) {
     moreItem('map-pin', 'c-blue', 'المناطق', 'ترتيب المناطق وزبائن كل منطقة', 'data-href="#/regions"') +
     moreItem('history', 'c-gray', 'سجل النشاط', 'كل حركة مع التراجع وسلة المحذوفات', 'data-href="#/log"') +
     moreItem('stock', 'c-amber', 'المخزون والجرد', 'شراء، تلف، جرد، فحص الأرقام', 'data-href="#/stock"') +
-    moreItem('types', 'c-green', 'أنواع القناني والمخزن', typesSub(), 'data-href="#/types"') +
     '</div><div class="list" style="margin-top:12px">' +
     moreItem('chart', 'c-green', 'التقارير والأرباح', 'يوم، أسبوع، شهر، مخصص', 'data-href="#/reports"') +
     moreItem('factory', 'c-amber', 'المعامل', 'الحساب، القشر عندهم، الطلبيات والحصة', 'data-href="#/factories"') +

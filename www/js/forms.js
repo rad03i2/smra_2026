@@ -234,7 +234,8 @@ export const actions = {
     const t = el.getAttribute('data-t'), id = el.getAttribute('data-id');
     const r = store.get(t, id);
     const name = t === 'movements' ? 'الحركة' : (r && r.name) || '';
-    const res = await store.restore(t, id, { log: { text: 'استرجاع: ' + name, kind: t === 'movements' ? (r && r.kind) : t.replace(/s$/, '') } });
+    let res;
+    try { res = await store.restore(t, id, { log: { text: 'استرجاع: ' + name, kind: t === 'movements' ? (r && r.kind) : t.replace(/s$/, '') } }); } catch(e) { toast(e.message,{kind:'err'}); return; }
     if (!res) return;
     sfx.play('success'); haptic('success');
     toast('استُرجع: ' + name, { kind: 'ok', undo: () => store.undo(res.undo) });
@@ -322,6 +323,9 @@ function restoreSheet(r, ctx, fname) {
     haptic('error'); sfx.play('error');
     toast(r.error || 'ملف غير صالح', { kind: 'err', ms: 5000 });
     return;
+  }
+  if (store.syncState().cfg) {
+    confirmBox({title:'نسخة محلية قديمة',text:'قد تحتوي النسخة على بيانات قديمة أو تجريبية. لن ندمجها مع السحابة أو نستبدل الدفتر الحالي بها، حفاظًا على بياناتك.',ok:'فهمت'}); return;
   }
   const c = r.meta.counts;
   const cur = { customers: M.customers().length, movements: store.all('movements').length };

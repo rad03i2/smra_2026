@@ -73,7 +73,7 @@ export function toast(msg, opts) {
         haptic('light');
         toast('تم التراجع', { icon: 'undo' });
       } catch (err) {
-        toast('تعذّر التراجع', { kind: 'err' });
+        toast('تعذّر التراجع: ' + err.message, { kind: 'err' });
       }
     });
   }
@@ -113,6 +113,7 @@ export function openSheet(o) {
       if (ae && el.contains(ae)) ae.blur();
       el.classList.remove('in');
       scrim.classList.remove('in');
+      el.style.pointerEvents = scrim.style.pointerEvents = 'none';
       setTimeout(() => {
         if (el.parentNode) el.parentNode.removeChild(el);
         if (scrim.parentNode) scrim.parentNode.removeChild(scrim);
@@ -127,8 +128,7 @@ export function openSheet(o) {
   dragToClose(s);
   // إظهار بعد إطارين حتى تعمل الحركة
   requestAnimationFrame(() => requestAnimationFrame(() => {
-    el.classList.add('in');
-    scrim.classList.add('in');
+    if (!closed) { el.classList.add('in'); scrim.classList.add('in'); }
   }));
   if (o.onOpen) o.onOpen(el, s);
   return s;

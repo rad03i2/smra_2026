@@ -6,6 +6,7 @@
 //  - كل كتابة ترجع «رمز تراجع» يعيد السجلات لحالتها السابقة.
 //  - schemaVer + ترحيلات متتالية. لا تكسر بيانات قديمة أبدًا.
 import { uid, now } from './util.js';
+import { validateLedger } from './ledger-guard.js';
 
 const DB_NAME = 'gas-agent';
 const DB_VER = 1;
@@ -39,7 +40,7 @@ export const SHARED_KEYS = ['shopName', 'shopPhone', 'address', 'onboarded', 'st
 let db = null;
 let memOnly = false;
 // حالة المزامنة (سجل meta 'sync'): الجلسة، مؤشر السحب، اكتمال أول سحب، والسجلات المعلّقة للرفع (dirty: 'جدول:id' ← updatedAt)
-let sync = { cfg: null, lastPull: '', ready: false, dirty: {}, setTs: 0 };
+let sync = { cfg: null, lastPull: '', ready: false, dirty: {}, setTs: 0, base: {} };
 const mem = {}; // table -> Map(id -> rec) شاملة المحذوف
 let settings = Object.assign({}, DEFAULT_SETTINGS);
 let version = 0;
@@ -100,7 +101,7 @@ export async function open() {
       delete settings.id;
     }));
     reads.push(reqP(t.objectStore(META).get('sync')).then((x) => {
-      if (x) { sync = Object.assign({ cfg: null, lastPull: '', ready: false, dirty: {}, setTs: 0 }, x); delete sync.id; }
+      if (x) { sync = Object.assign({ cfg: null, lastPull: '', ready: false, dirty: {}, setTs: 0, base: {} }, x); delete sync.id; }
     }));
     await Promise.all(reads);
   } catch (e) {
@@ -199,6 +200,11 @@ function stamp(rec) {
 // سجل جديد بمعرّف جاهز (ليُشار إليه من سجل آخر في الكتابة الذرّية نفسها)
 export function stampNew(rec) { return stamp(rec); }
 const clone = (o) => (o == null ? null : JSON.parse(JSON.stringify(o)));
+const ledgerTables = ['customers','factories','movements','cylTypes'];
+const baseMap = () => sync.base || (sync.base = {});
+function keepBase(key, old) {
+  if (!Object.prototype.hasOwnProperty.call(sync.dirty,key)) baseMap()[key] = clone(old);
+}
 
 // يكتب مجموعة سجلات في معاملة واحدة (+ سطر سجل النشاط) ثم يحدّث الذاكرة.
 // remote = سجلات وصلت من السحابة: لا تُعلَّم للرفع
@@ -209,7 +215,11 @@ async function commit(ops, logRec, remote) {
   // مع المزامنة: كل سجل محلي جديد/معدّل يُعلَّم للرفع في المعاملة نفسها (لا يضيع حتى لو أُغلق التطبيق)
   const track = !!sync.cfg && !remote;
   if (track) {
-    ops.forEach((o) => { sync.dirty[o.table + ':' + o.rec.id] = o.rec.updatedAt; });
+    ops.forEach((o) => {
+      const k=o.table+':'+o.rec.id;
+      if (ledgerTables.indexOf(o.table)>=0) keepBase(k,mem[o.table].get(o.rec.id));
+      sync.dirty[k] = o.rec.updatedAt;
+    });
     if (logRec) sync.dirty['log:' + logRec.id] = logRec.updatedAt;
     tables[META] = 1;
   }
@@ -256,13 +266,39 @@ function makeLog(log, ops) {
  * opts.log = نص أو { text, kind } لسجل النشاط.
  * ترجع { recs, undo } حيث undo رمز يُمرَّر إلى undo().
  */
-export async function write(changes, opts) {
+let writes = Promise.resolve();
+function localWrite(fn) {
+  const job = writes.then(fn);
+  writes = job.catch(() => {});
+  return job;
+}
+function checkLedger(ops) {
+  const relevant = ['customers','factories','movements','cylTypes'];
+  if (!ops.some(o => relevant.indexOf(o.table) >= 0)) return;
+  // Names and other customer details alone cannot affect balances.
+  if (!ops.some(o => o.table === 'movements' || o.table === 'cylTypes' ||
+    (mem[o.table].has(o.rec.id) && !!mem[o.table].get(o.rec.id).deleted !== !!o.rec.deleted))) return;
+  const tables = ['customers','factories','movements','cylTypes','orders'];
+  const before = {settings}, after = {settings};
+  tables.forEach(name => {
+    before[name] = all(name);
+    const changes = ops.filter(o => o.table === name);
+    if (!changes.length) { after[name] = before[name]; return; }
+    const m = new Map(mem[name]);
+    changes.forEach(o => m.set(o.rec.id,o.rec));
+    after[name] = Array.from(m.values()).filter(r => !r.deleted);
+  });
+  validateLedger(before, after, ops);
+}
+export function write(changes, opts) { return localWrite(() => writeNow(changes, opts)); }
+async function writeNow(changes, opts) {
   const ops = changes.map((c) => ({ table: c.table, rec: stamp(c.rec) }));
   const before = ops.map((o) => ({ table: o.table, rec: clone(mem[o.table].get(o.rec.id)), id: o.rec.id }));
+  checkLedger(ops);
   const logRec = makeLog(opts && opts.log, ops);
   await commit(ops, logRec);
   const token = { before, logId: logRec ? logRec.id : null };
-  emit({ type: 'write', tables: ops.map((o) => o.table) });
+  emit({ type: 'write', tables: ops.map((o) => o.table), log: logRec });
   return { recs: ops.map((o) => o.rec), undo: token };
 }
 
@@ -286,9 +322,9 @@ export async function restore(table, id, opts) {
 }
 
 // التراجع: يعيد كل سجل لحالته السابقة. السجل الذي أُنشئ بالكتابة يُحذف حذفًا ناعمًا.
-export async function undo(token) {
+export function undo(token) { return localWrite(() => undoNow(token)); }
+async function undoNow(token) {
   if (!token || token.used) return false;
-  token.used = true;
   const ops = token.before.map((b) => {
     const cur = mem[b.table].get(b.id);
     const base = b.rec ? b.rec : Object.assign({}, cur, { deleted: true, deletedAt: now() });
@@ -297,17 +333,24 @@ export async function undo(token) {
   if (token.logId && mem.log.get(token.logId)) {
     ops.push({ table: 'log', rec: stamp(Object.assign({}, mem.log.get(token.logId), { undone: true })) });
   }
+  checkLedger(ops);
   await commit(ops, null);
+  token.used = true;
   emit({ type: 'undo', tables: ops.map((o) => o.table) });
   return true;
 }
 
 /* ---------------- الإعدادات ---------------- */
 export async function setSettings(patch, remote) {
+  const was = settings;
   settings = Object.assign({}, settings, patch);
   // إعداد عام تغيّر محليًا ← يُرفع للمساحة (الإعدادات الخاصة بالجهاز لا تُرفع)
   const shared = !remote && !!sync.cfg && sync.cfg.user.role === 'manager' && Object.keys(patch).some((k) => SHARED_KEYS.indexOf(k) >= 0);
-  if (shared) { sync.setTs = Math.max(now(), sync.setTs + 1); sync.dirty['settings:main'] = sync.setTs; }
+  if (shared) {
+    keepBase('settings:main', was);
+    sync.setTs = Math.max(now(), sync.setTs + 1);
+    sync.dirty['settings:main'] = sync.setTs;
+  }
   if (!memOnly) {
     const t = tx([META], 'readwrite');
     t.objectStore(META).put(Object.assign({ id: 'settings' }, settings));
@@ -449,11 +492,32 @@ export function dirtyItems(max) {
   }
   return out;
 }
+/** بعد السحب، افحص العمل المعلّق مقابل النسخ السحابية المعروفة؛ لا ترفع تعارض مخزون. */
+export function checkPendingLedger() {
+  const entries=dirtyItems(Number.MAX_SAFE_INTEGER).filter(x=>ledgerTables.indexOf(x.kind)>=0 || x.kind==='settings');
+  if(!entries.length) return;
+  // إصدارات سابقة لا تحتفظ بأصول السجلات المعلّقة؛ لا نخمنها.
+  if(entries.some(x=>!Object.prototype.hasOwnProperty.call(baseMap(),x.kind+':'+x.id))) return;
+  const before={settings},after={settings};
+  for (const name of ledgerTables) {
+    const m=new Map(mem[name]);
+    after[name]=all(name);
+    for (const e of entries) if(e.kind===name) {
+      const v=baseMap()[name+':'+e.id];
+      if(v) m.set(e.id,v); else m.delete(e.id);
+    }
+    before[name]=Array.from(m.values()).filter(r=>!r.deleted);
+  }
+  if(baseMap()['settings:main'] && sync.dirty['settings:main']) before.settings=baseMap()['settings:main'];
+  validateLedger(before,after,entries.map(x=>({table:x.kind,rec:x.data})));
+}
 /** بعد رفع ناجح: يُزال من المعلّق ما لم يتغيّر بعد أخذه */
 export async function markPushed(items) {
   items.forEach((it) => {
     const k = it.kind + ':' + it.id;
-    if (sync.dirty[k] != null && sync.dirty[k] <= it.ts) delete sync.dirty[k];
+    if (sync.dirty[k] != null && sync.dirty[k] <= it.ts) {
+      delete sync.dirty[k]; delete baseMap()[k];
+    } else if (Object.prototype.hasOwnProperty.call(baseMap(),k)) baseMap()[k]=clone(it.data);
   });
   await saveSync();
 }
@@ -481,7 +545,8 @@ export async function pauseSync() {
  * سجلات وصلت من السحابة: الأحدث (updatedAt) يفوز، والسجل المعلّق محليًا بنسخة أحدث يبقى.
  * ← { n, logs: [أسطر سجل جديدة كتبها غيري] }
  */
-export async function applyRemote(items, myName) {
+export function applyRemote(items, myName) { return localWrite(() => applyRemoteNow(items, myName)); }
+async function applyRemoteNow(items, myName) {
   const ops = [];
   const logs = [];
   let setPatch = null;
@@ -490,6 +555,10 @@ export async function applyRemote(items, myName) {
     if (!d) return;
     if (it.kind === 'settings') {
       const ts = d.updatedAt || 0;
+      if(sync.dirty['settings:main'] && Object.prototype.hasOwnProperty.call(baseMap(),'settings:main')) {
+        const old=baseMap()['settings:main']||{};
+        if(ts >= (old.updatedAt||0)) baseMap()['settings:main']=Object.assign({},old,d);
+      }
       if (ts > sync.setTs && !sync.dirty['settings:main']) {
         setPatch = {};
         SHARED_KEYS.forEach((k) => { if (d[k] !== undefined) setPatch[k] = d[k]; });
@@ -499,12 +568,19 @@ export async function applyRemote(items, myName) {
     }
     if (!mem[it.kind] || !d.id) return;
     const cur = mem[it.kind].get(d.id);
-    if (cur && (cur.updatedAt || 0) >= (d.updatedAt || 0)) return;
     const pend = sync.dirty[it.kind + ':' + d.id];
-    if (pend && pend > (d.updatedAt || 0)) return;
-    if (pend) delete sync.dirty[it.kind + ':' + d.id];
+    if (pend && pend > (d.updatedAt || 0)) {
+      const k=it.kind+':'+d.id;
+      if(ledgerTables.indexOf(it.kind)>=0) {
+        const old=baseMap()[k];
+        if(!old || (old.updatedAt||0)<(d.updatedAt||0)) baseMap()[k]=clone(d);
+      }
+      return;
+    }
+    if (cur && (cur.updatedAt || 0) >= (d.updatedAt || 0)) return;
+    if (pend) { delete sync.dirty[it.kind + ':' + d.id]; delete baseMap()[it.kind+':'+d.id]; }
     ops.push({ table: it.kind, rec: d });
-    if (it.kind === 'log' && !cur && d.by && d.by !== myName && !d.undone) logs.push(d);
+    if (it.kind === 'log' && !cur && d.by && !d.undone) logs.push(d);
   });
   if (ops.length) await commit(ops, null, true);
   if (setPatch) await setSettings(setPatch, true);

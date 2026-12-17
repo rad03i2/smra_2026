@@ -119,6 +119,26 @@ export async function reschedule() {
   return null;
 }
 
+/** إشعار كل سجل نشاط جديد، بما فيه عمليات المستخدم نفسه. */
+export async function activityLog(log) {
+  const ln = LN();
+  if (!ln || !log || !log.id || !log.text || log.undone) return;
+  if (!store.syncState().cfg || !store.syncState().ready) return;
+  try {
+    const p = await ln.checkPermissions();
+    if (p.display !== 'granted') return;
+    await channels(ln);
+    let hash = 0;
+    for (let i = 0; i < log.id.length; i++) hash = (Math.imul(hash,31) + log.id.charCodeAt(i)) | 0;
+    await ln.schedule({ notifications:[{
+      id: 100000 + ((hash >>> 0) % 2000000000),
+      title: 'وكيل الغاز' + (log.by ? ' · ' + log.by : ''),
+      body: log.text, channelId: CHANNEL, smallIcon:'ic_stat_gas', iconColor:'#059669',
+      extra:{kind:'activity',route:'#/log'}
+    }] });
+  } catch(e) { status.error = e.message || String(e); }
+}
+
 /* ---------------- تنبيه علوي داخل التطبيق ---------------- */
 export function banner(n) {
   sfx.play('notify');
@@ -136,6 +156,16 @@ function checkThresholds() {
   r.fire.forEach((n, i) => setTimeout(() => banner(n), 1200 + i * 5200));
 }
 
+let permissionAsked = false;
+function askOnce() {
+  if (!native || permissionAsked || !store.syncState().cfg || !store.syncState().ready) return;
+  permissionAsked = true;
+  // The Android permission is device-local, not part of the shared ledger.
+  const ln = LN();
+  if (ln) ln.checkPermissions().then(p => {
+    if (p.display === 'prompt' || p.display === 'prompt-with-rationale') return ensurePermission();
+  }).then(() => reschedule()).catch(() => {});
+}
 let timer = 0;
 function soon() {
   clearTimeout(timer);
@@ -148,6 +178,8 @@ export function initNotify(ctx) {
   store.on((e) => {
     if (e && (e.type === 'ui' || (e.type === 'settings' && e.keys && e.keys.every(k => cosmetic.indexOf(k) >= 0)))) return;
     if (store.syncState().cfg && !store.syncState().ready) return;
+    if (e && e.log) activityLog(e.log);
+    askOnce();
     soon();
   });
   const ln = LN();
@@ -158,7 +190,7 @@ export function initNotify(ctx) {
     });
     // التطبيق ظاهر: تنبيه علوي بدل إشعار النظام
     ln.addListener('localNotificationReceived', (n) => {
-      if (document.visibilityState !== 'visible') return;
+      if (document.visibilityState !== 'visible' || (n.extra && n.extra.kind === 'activity')) return;
       try { ln.removeDeliveredNotifications({ notifications: [{ id: n.id }] }); } catch (e) { /* لا شيء */ }
       banner({ title: n.title, body: n.body, route: n.extra && n.extra.route });
     });
@@ -167,9 +199,8 @@ export function initNotify(ctx) {
   }
   setTimeout(() => {
     // الإذن يُطلب عند أول تشغيل بعد الترحيب (بشرح في شاشة الإشعارات أيضًا)
-    if (store.getSettings().onboarded && !store.getSettings().notifAsked && native) {
-      store.setSettings({ notifAsked: true }).then(() => ensurePermission()).then(() => reschedule());
-    } else reschedule();
+    askOnce();
+    reschedule();
     checkThresholds();
   }, 3000);
 }

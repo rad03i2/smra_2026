@@ -101,7 +101,7 @@ export function parseCtx() {
     };
   }
   return {
-    customers: cs, factories: factories(), custIndex: pcache.custIndex, facIndex: pcache.facIndex, types: types(),
+    customers: cs, factories: factories(), custIndex: pcache.custIndex, facIndex: pcache.facIndex, types: types().filter(t => t.id === typeId()),
     settings: store.getSettings(), now: now(), balanceOf: (id) => cstat(id).B,
   };
 }
@@ -117,7 +117,7 @@ export function typeId() {
   return t ? t.id : (d || '');
 }
 /** هل يُظهر التطبيق اختيار النوع؟ (أكثر من نوع فعّال) */
-export function multi() { return types().length > 1; }
+export function multi() { return false; }
 export function typeName(id, short) {
   const t = store.get('cylTypes', id || typeId());
   return t ? (short && t.short ? t.short : t.name) : '';
@@ -304,8 +304,20 @@ export async function deleteCustomer(id) {
 }
 
 /** الحركات (المحسوبة) لزبون أو معمل، مرتبة زمنيًا */
+// One index per ledger revision instead of scanning the full history on every profile visit.
+const byWho = memoBy(() => [ix().moves], () => {
+  const index = {customerId:new Map(),factoryId:new Map()};
+  ix().moves.forEach(m => {
+    for (const k of ['customerId','factoryId']) if (m[k]) {
+      const list = index[k].get(m[k]);
+      if (list) list.push(m); else index[k].set(m[k],[m]);
+    }
+  });
+  return index;
+});
 export function movesOf(field, id) {
-  return ix().moves.filter((m) => m[field] === id);
+  const map=byWho()[field];
+  return map ? map.get(id)||[] : ix().moves.filter(m=>m[field]===id);
 }
 
 /** هل يوجد زبون بالاسم نفسه؟ (تحذير لا منع) */

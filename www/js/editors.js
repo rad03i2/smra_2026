@@ -5,6 +5,7 @@ import { haptic, sfx } from './fx.js';
 import * as store from './store.js';
 import * as M from './model.js';
 import * as SH from './share.js';
+import { noteDescription } from './receipt.js';
 
 const q = (el, s) => el.querySelector(s);
 const TYPES = [['home', 'بيت'], ['shop', 'محل'], ['restaurant', 'مطعم'], ['other', 'أخرى']];
@@ -114,7 +115,8 @@ export async function confirmDeleteCustomer(id, after) {
   const warn = s.B || s.H ? ` عليه رصيد (${fmtNum(s.B)}) أو أمانة (${s.H}) — ستخرج حركاته من كل الحسابات.` : '';
   const ok = await confirmBox({ title: 'حذف الزبون؟', text: `حذف «${c.name}».${warn} يمكنك التراجع أو استرجاعه من سلة المحذوفات.`, ok: 'حذف', danger: true });
   if (!ok) return;
-  const r = await M.deleteCustomer(id);
+  let r;
+  try { r = await M.deleteCustomer(id); } catch (e) { fail(e.message); return; }
   sfx.play('undo');
   toast('حُذف الزبون', { undo: () => store.undo(r.undo) });
   if (after) after();
@@ -369,7 +371,7 @@ export function noteForm(o) {
     whenChips().map(([l, t]) => `<button type="button" class="chip" data-when="${t}">${esc(l)}</button>`).join('') + '</div>' +
     `<input class="input" type="datetime-local" name="at" value="${st.remindAt ? localInput(st.remindAt) : ''}" style="margin-top:8px"></div>`;
   const foot = `<div class="btn-row"><button class="btn primary big" data-save>${icon('check')}حفظ</button>` +
-    (n ? `<button class="btn big danger-t" data-del>${icon('trash')}حذف</button>` : '') + '</div>';
+    (n ? `<button class="btn big danger-t" data-del>${icon('trash')}حذف</button>` : '') + '</div>' + `<button class="btn block" style="margin-top:8px" data-share-note>${icon('share')}مشاركة الوصف</button>`;
   return openSheet({
     title: n ? 'تعديل الملاحظة' : (st.customerId ? 'ملاحظة / تذكير' : 'ملاحظة جديدة'), body, foot,
     onOpen(el, sheet) {
@@ -383,6 +385,7 @@ export function noteForm(o) {
       if (!n) setTimeout(() => { ta.focus(); ta.setSelectionRange(ta.value.length, ta.value.length); }, 120);
       at.addEventListener('change', () => { st.remindAt = parseLocal(at.value); refresh(); });
       el.addEventListener('click', async (e) => {
+        if(e.target.closest('[data-share-note]')) { const text=ta.value.trim(); if (!text) return fail('اكتب الملاحظة'); try { await SH.shareText(noteDescription({text,customerId:st.customerId,factoryId:st.factoryId,remindAt:st.remindAt})); } catch(err){fail(err.message);} return; }
         const w = e.target.closest('[data-when]');
         if (w) { st.remindAt = +w.getAttribute('data-when') || null; at.value = st.remindAt ? localInput(st.remindAt) : ''; refresh(); haptic('light'); return; }
         if (e.target.closest('[data-del]')) {

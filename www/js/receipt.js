@@ -3,7 +3,7 @@
 import * as store from './store.js';
 import * as M from './model.js';
 import { fmtNum, fmtDate, fmtTime, amountWords, now, dayKey } from './util.js';
-import { bottles, empties, saleTotal } from './kinds.js';
+import { bottles, empties, saleTotal, describe } from './kinds.js';
 import { PAPER } from './escpos.js';
 
 const FONT = 'Cairo, "Noto Naskh Arabic", Tahoma, sans-serif';
@@ -137,7 +137,8 @@ export function render(blocks, opts) {
 function header(title) {
   const s = store.getSettings();
   const b = [];
-  b.push({ t: 'center', text: s.shopName || 'وكيل الغاز', size: 27, weight: 800 });
+  b.push({ t: 'center', text: 'وكيل الغاز', size: 29, weight: 800 });
+  if (s.shopName && s.shopName !== 'وكيل الغاز') b.push({ t: 'center', text: s.shopName, size: 21, weight: 600 });
   if (s.shopPhone) b.push({ t: 'center', text: s.shopPhone, size: 20 });
   if (s.receiptLine) b.push({ t: 'center', text: s.receiptLine, size: 17 });
   b.push({ t: 'sep', dash: false });
@@ -145,6 +146,32 @@ function header(title) {
   return b;
 }
 const money = (n) => fmtNum(n) + ' د.ع';
+const balanceLabel = (n) => n > 0 ? 'عليكم ' + money(n) : n < 0 ? 'لكم ' + money(-n) : 'الحساب صافٍ';
+export const creditLine = 'وكيل الغاز | برمجة رضوان عبد الهادي';
+const line = '━━━━━━━━━━━━━━━━';
+function titleLines(title) {
+  const s = store.getSettings();
+  return ['وكيل الغاز', s.shopName && s.shopName !== 'وكيل الغاز' ? s.shopName : '', title, line].filter(Boolean);
+}
+function accountLines(s) {
+  return ['الحساب: ' + balanceLabel(s.B || 0), 'الأمانة: ' + fmtNum(Math.max(0,s.H || 0)) + ' قنينة'];
+}
+export function moveDescription(m) {
+  const c = m.customerId ? M.cust(m.customerId) : null;
+  const af=M.ix().after[m.id];
+  const lines=titleLines('تفاصيل العملية');
+  if (c && !c.walkIn) lines.push('الزبون: '+c.name);
+  lines.push('التاريخ: '+fmtDate(m.at,true)+' · '+fmtTime(m.at),describe(m,M.whoOf(m)));
+  if (m.kind==='sale'||m.kind==='sale_noempty') lines.push('المجموع: '+money(saleTotal(m)),'المدفوع: '+money(m.paid||0),'القشر المستلم: '+fmtNum(m.empty||0));
+  if (m.note) lines.push('ملاحظة: '+m.note);
+  if (af && c && !c.walkIn) lines.push(line,...accountLines(af));
+  return lines.concat(line,creditLine).join('\n');
+}
+export function noteDescription(n) {
+  const who=n.customerId?M.custName(n.customerId):n.factoryId?M.facName(n.factoryId):'';
+  return titleLines(n.remindAt?'تذكير':'ملاحظة').concat(who?['الاسم: '+who]:[],[n.text],
+    n.remindAt?['الموعد: '+fmtDate(n.remindAt,true)+' · '+fmtTime(n.remindAt)]:[],line,creditLine).join('\n');
+}
 function balLines(after) {
   const b = [];
   if (!after) return b;
@@ -156,7 +183,7 @@ function balLines(after) {
 }
 function thanks() {
   const s = store.getSettings();
-  return [{ t: 'sep' }, { t: 'center', text: s.receiptThanks || 'شكرًا لتعاملكم معنا', size: 19 }];
+  return [{ t: 'sep' }, { t: 'center', text: s.receiptThanks || 'شكرًا لتعاملكم معنا', size: 19 }, { t: 'gap', size: 8 }, { t: 'center', text: 'وكيل الغاز | برمجة رضوان عبد الهادي', size: 14, weight: 600 }];
 }
 
 export const RECEIPT_KINDS = ['sale', 'sale_noempty', 'payment', 'debt', 'credit', 'refund', 'empty_return'];
@@ -185,7 +212,7 @@ export function moveBlocks(m) {
     if (m.kind === 'sale') b.push({ t: 'kv', k: 'القشر المستلم', v: m.empty ? empties(m.empty) : 'لا شيء' });
     else b.push({ t: 'text', text: 'بلا قشر', size: 18 });
     b.push({ t: 'text', text: amountWords(tot), size: 17, align: 'center' });
-  } else if (m.kind === 'empty_return') {
+  } else if (m.kind === 'empty_return' || m.kind === 'empty_lend') {
     b.push({ t: 'big', text: empties(m.empty || 0), size: 30 });
   } else {
     const a = m.amount || 0;
@@ -194,13 +221,13 @@ export function moveBlocks(m) {
     if (after && (m.kind === 'payment' || m.kind === 'debt' || m.kind === 'credit' || m.kind === 'refund')) {
       const delta = m.kind === 'payment' || m.kind === 'credit' ? -a : a;
       const before = after.B - delta;
-      b.push({ t: 'kv', k: 'الدين قبل', v: money(before) });
+      b.push({ t: 'kv', k: 'الحساب قبل', v: balanceLabel(before) });
     }
   }
   if (m.note && m.note !== m.cat) b.push({ t: 'text', text: 'ملاحظة: ' + m.note, size: 17 });
   if (after) { b.push({ t: 'sep' }); balLines(after).forEach((x) => b.push(x)); }
   thanks().forEach((x) => b.push(x));
-  return { blocks: b, name: `wasl-${dayKey(m.at)}-${m.id.slice(-5)}.png` };
+  return { blocks: b, description: moveDescription(m), name: `wasl-${dayKey(m.at)}-${m.id.slice(-5)}.png` };
 }
 
 /* ---------------- كشف الحساب ---------------- */
@@ -233,7 +260,7 @@ export function statementBlocks(custId, period) {
     const af = x.after[m.id] || { B: prevB, H: prevH };
     if (m.at >= r.from) {
       const d = af.B - prevB;
-      if (d || af.H !== prevH) rows.push({ m, d, B: af.B, H: af.H });
+      rows.push({ m, d, B: af.B, H: af.H });
     }
     prevB = af.B; prevH = af.H;
   });
@@ -243,14 +270,14 @@ export function statementBlocks(custId, period) {
   b.push({ t: 'kv', k: 'الزبون', v: c ? c.name : '', weight: 600 });
   b.push({ t: 'kv', k: 'الفترة', v: period === 'all' ? 'كل الحركات' : `${fmtDate(r.from, true)} — ${fmtDate(now(), true)}`, size: 18 });
   b.push({ t: 'sep' });
-  if (period !== 'all') b.push({ t: 'kv', k: 'الرصيد السابق', v: fmtNum(opening), size: 19 });
+  if (period !== 'all') b.push({ t: 'kv', k: 'الرصيد السابق', v: balanceLabel(opening), size: 19 });
   const W = paperWidth();
   const cols = W > 400
     ? [{ w: 0.16, align: 'right' }, { w: 0.38, align: 'right' }, { w: 0.23, align: 'left' }, { w: 0.23, align: 'left' }]
     : [{ w: 0.17, align: 'right' }, { w: 0.35, align: 'right' }, { w: 0.24, align: 'left' }, { w: 0.24, align: 'left' }];
   b.push({
     t: 'table', size: W > 400 ? 19 : 17, cols, head: ['التاريخ', 'البيان', 'المبلغ', 'الرصيد'],
-    rows: rows.length ? rows.map((o) => [dm(o.m.at), shortDesc(o.m), o.d ? '\u200e' + (o.d > 0 ? '+' : '-') + fmtNum(Math.abs(o.d)) : '', fmtNum(o.B)])
+    rows: rows.length ? rows.map((o) => [dm(o.m.at), shortDesc(o.m), o.d ? '\u200e' + (o.d > 0 ? '+' : '-') + fmtNum(Math.abs(o.d)) : '', (o.B < 0 ? 'لكم ' + fmtNum(-o.B) : fmtNum(o.B))])
       : [['', 'لا حركات في الفترة', '', '']],
   });
   b.push({ t: 'sep', dash: false });
@@ -261,7 +288,11 @@ export function statementBlocks(custId, period) {
   if (s.H > 0) b.push({ t: 'kv', k: 'قناني أمانة عندكم', v: fmtNum(s.H) });
   b.push({ t: 'text', text: 'صدر في ' + fmtDate(now(), true) + ' ' + fmtTime(now()), size: 16, align: 'center' });
   thanks().forEach((y) => b.push(y));
-  return { blocks: b, name: `kashf-${(c && c.name ? c.name : 'zaboon').replace(/\s+/g, '-')}-${dayKey(now())}.png`, rows, closing: s.B };
+  const details = titleLines('كشف الحساب').concat(['الزبون: ' + (c ? c.name : ''), 'الفترة: ' + (period === 'all' ? 'كل الحركات' : fmtDate(r.from,true) + ' – ' + fmtDate(now(),true)), 'الرصيد السابق: ' + balanceLabel(opening), line]);
+  rows.forEach((o,i) => details.push((i+1)+'. '+fmtDate(o.m.at,true)+' · '+fmtTime(o.m.at),describe(o.m,''),...((o.m.kind==='sale'||o.m.kind==='sale_noempty')?['المدفوع: '+money(o.m.paid||0)]:[]),'بعد العملية: '+balanceLabel(o.B),'الأمانة: '+fmtNum(Math.max(0,o.H)),line));
+  if(!rows.length) details.push('لا حركات خلال الفترة',line);
+  details.push(...accountLines(s),'صدر في '+fmtDate(now(),true)+' · '+fmtTime(now()),line,creditLine);
+  return { blocks: b, description: details.join('\n'), name: `kashf-${(c && c.name ? c.name : 'zaboon').replace(/\s+/g, '-')}-${dayKey(now())}.png`, rows, closing: s.B };
 }
 
 /** صورة للعرض/المشاركة (دقة مضاعفة) وصورة للطباعة (نقاط الطابعة) */

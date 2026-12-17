@@ -29,6 +29,14 @@ export async function shareFile(name, mime, b64, text) {
   return { browser: true };
 }
 
+export async function shareText(text) {
+  last.op = { op:'share-text', text };
+  if (native) return P.Droid.share({text});
+  if (navigator.share) return navigator.share({text});
+  if (navigator.clipboard) { await navigator.clipboard.writeText(text); return {copied:true}; }
+  throw new Error('المشاركة النصية غير متاحة هنا');
+}
+
 /** صورة لمحادثة الزبون في واتساب مباشرة (يلزم أن يكون رقمه محفوظًا في جهات الهاتف) */
 export async function waImage(phone, name, b64, text) {
   const n = iqPhone(phone);
@@ -67,7 +75,7 @@ export function fillTemplate(tpl, c, s) {
     .replace(/\{المحل\}/g, st.shopName || '');
 }
 export function reminderText(custId) {
-  return fillTemplate(store.getSettings().waTemplate, M.cust(custId), M.cstat(custId));
+  return fillTemplate(store.getSettings().waTemplate, M.cust(custId), M.cstat(custId)) + '\n\nوكيل الغاز | برمجة رضوان عبد الهادي';
 }
 
 /* ---------------- جهات الاتصال ---------------- */

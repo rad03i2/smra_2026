@@ -48,7 +48,9 @@ export async function phase5(h) {
     await A.fill('[name=username]', 'radwan');
     await A.fill('[name=password]', 'secret1');
     await A.click('form[data-form=sb-login] [type=submit]');
-    await A.waitForFunction(() => location.hash === '#/welcome', null, { timeout: 15000 });
+    await A.waitForFunction(() => location.hash === '#/' && !window.__app.SY.loading(), null, { timeout: 15000 });
+    await A.waitForSelector('.hero-grid');
+    assert.equal(await A.locator('#view form[data-form=welcome]').count(), 0);
     // الإعداد السريع ثم حركات
     await ev(A, async () => {
       const { store, M } = window.__app;

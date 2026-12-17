@@ -80,6 +80,7 @@ async function channels(ln) {
 let busy = null, again = false;
 /** يلغي كل إشعاراتنا المعلّقة ويعيد جدولة القائمة كاملة */
 export async function reschedule() {
+  if (store.syncState().cfg && !store.syncState().ready) return null;
   if (busy) { again = true; return busy; }
   busy = (async () => {
     const list = upcoming();
@@ -127,6 +128,7 @@ export function banner(n) {
 
 /** عتبات المخزون ودين المعمل: مرة لكل عبور (والتطبيق ظاهر دائمًا عند الكتابة ← تنبيه علوي) */
 function checkThresholds() {
+  if (store.syncState().cfg && !store.syncState().ready) return;
   let prev = null;
   try { prev = JSON.parse(localStorage.getItem(THR_KEY) || 'null'); } catch (e) { prev = null; }
   const r = thresholds(M.ix(), store.getSettings(), store.all('factories'), prev);
@@ -142,7 +144,12 @@ function soon() {
 
 export function initNotify(ctx) {
   ctxRef = ctx;
-  store.on((e) => { if (!e || e.type !== 'ui') soon(); });
+  const cosmetic = ['theme', 'fs', 'hideAmounts', 'sounds', 'volume', 'haptics', 'lastBackupAt', 'lastExternalBackupAt', 'lastFolderBackupAt'];
+  store.on((e) => {
+    if (e && (e.type === 'ui' || (e.type === 'settings' && e.keys && e.keys.every(k => cosmetic.indexOf(k) >= 0)))) return;
+    if (store.syncState().cfg && !store.syncState().ready) return;
+    soon();
+  });
   const ln = LN();
   if (ln) {
     ln.addListener('localNotificationActionPerformed', (a) => {

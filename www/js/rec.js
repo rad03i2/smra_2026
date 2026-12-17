@@ -489,7 +489,7 @@ export function bindRecButton() {
   const button = document.querySelector('#tabs .tab-rec');
   let press = null, swallow = false;
   button.addEventListener('pointerdown', (e) => {
-    if (press || !e.isPrimary || e.button !== 0 || !V.supported()) return;
+    if (button.disabled || press || !e.isPrimary || e.button !== 0 || !V.supported()) return;
     swallow = false;
     const p = { id: e.pointerId, button, released: false, held: false };
     press = p;

@@ -74,6 +74,8 @@ test('الدخول غير الناجح والمشرف وتعذر الاتصال 
 test('أول دخول للمدير بالبريد ينقل السجلات مرة واحدة ويتيح إدارة المشرفين', async () => {
   await forms5['sb-login']({username:' OWNER@Example.org ',password:'fixture'}, null, ctx);
   assert.ok(SY.connected() && SY.isManager() && !SY.loading());
+  assert.equal(location.hash, '#/');
+  await new Promise(resolve => setTimeout(resolve, 120));
   assert.equal(S.all('movements').length, 1);
   assert.equal(S.all('customers').length, 1);
   assert.equal(S.pendingCount(), 0);
@@ -106,4 +108,36 @@ test('جهاز المشرف لا يعرض إدارة الفريق ولا ينف�
   assert.doesNotMatch(ROUTES5.account([],ctx).html,/sb-team-new/);
   await assert.rejects(SY.createHelper({}),/للمدير/);
   assert.equal(calls.filter(k=>k==='user_create').length,1);
+});
+
+test('الدخول من جهاز جديد يفتح الرئيسية قبل انتظار الشبكة ويحجب الأرصدة حتى اكتمال السحب', async () => {
+  await SY.logout();
+  const original = globalThis.fetch;
+  let unblock, beginPull;
+  const entered = new Promise(resolve => { beginPull = resolve; });
+  const pending = new Promise(resolve => { unblock = resolve; });
+  globalThis.fetch = async (url, opts) => {
+    if (url.endsWith('/sync_pull')) {
+      beginPull();
+      await pending;
+    }
+    return original(url,opts);
+  };
+  try {
+    await forms5['sb-login']({username:manager.username,password:'fixture'}, null, ctx);
+    assert.equal(location.hash,'#/');
+    assert.ok(SY.connected() && SY.loading());
+    const loading=ROUTES5['cloud-wait']([],ctx);
+    assert.equal(loading.title,'وكيل الغاز');
+    assert.equal(loading.bare,undefined);
+    assert.match(loading.html,/بانتظار البيانات/);
+    assert.doesNotMatch(loading.html,/الإعداد|welcome/);
+    await entered;
+    assert.equal(SY.loading(),true);
+    unblock();
+    for(let i=0;i<50 && SY.loading();i++) await new Promise(r=>setTimeout(r,5));
+    assert.equal(SY.loading(),false);
+    for(let i=0;i<50 && SY.status().busy;i++) await new Promise(r=>setTimeout(r,5));
+    await SY.logout();
+  } finally {unblock();globalThis.fetch=original;}
 });

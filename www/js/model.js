@@ -8,28 +8,38 @@ import { dayKey, normAr, now } from './util.js';
 
 export const WALKIN_NAME = 'زبون عابر';
 
-function memo(fn) {
-  let v = -1, val;
+// Cache by the actual inputs, rather than the global revision (which also changes on sound/backup/UI settings).
+function memoBy(inputs, fn, calendar) {
+  let prev = null, value, revision = -1, minute = -1;
   return () => {
-    if (v !== store.ver()) { v = store.ver(); val = fn(); }
-    return val;
+    const v = store.ver(), t = calendar ? Math.floor(now() / 60000) : 0;
+    if (prev && revision === v && minute === t) return value;
+    const keys = inputs();
+    if (!prev || keys.some((key, i) => key !== prev[i])) {
+      value = fn();
+      prev = keys;
+    }
+    revision = v; minute = t;
+    return value;
   };
 }
 
-/** الزبائن الظاهرون (بلا «زبون عابر» الداخلي) */
-export const customers = memo(() => store.all('customers').filter((c) => !c.walkIn));
-export const factories = memo(() => store.all('factories'));
-export const regions = memo(() => store.all('regions').slice().sort((a, b) => (a.order || 0) - (b.order || 0) || a.name.localeCompare(b.name)));
+export const customers = memoBy(() => [store.all('customers')], () => store.all('customers').filter((c) => !c.walkIn));
+export const factories = () => store.all('factories');
+export const regions = memoBy(() => [store.all('regions')], () => store.all('regions').slice().sort((a, b) => (a.order || 0) - (b.order || 0) || a.name.localeCompare(b.name)));
 
-/** الفهرس الكامل لكل الأرقام (القسم 6): مرور واحد، يُعاد عند أي كتابة */
-export const ix = memo(() => compute({
+export const ix = memoBy(() => {
+  const s = store.getSettings(), op = s.stockOpening || {};
+  return [store.all('customers'), store.all('factories'), store.all('orders'), store.all('cylTypes'), store.all('movements'),
+    s.debtAgeAlertDays, s.defaultTypeId, s.stockOpeningType, op.full, op.empty, s.cashOpening, dayKey(now())];
+}, () => compute({
   customers: store.all('customers'),
   factories: store.all('factories'),
   orders: store.all('orders'),
   cylTypes: store.all('cylTypes'),
   movements: store.all('movements'),
   settings: store.getSettings(),
-}, { now: now() }));
+}, { now: now() }), true);
 
 export function cust(id) { return id ? store.get('customers', id) : null; }
 export function custName(id) {
@@ -99,7 +109,7 @@ export function parseCtx() {
 /* ---------------- الأسعار ---------------- */
 /* ---------------- أنواع القناني (المرحلة 4) ---------------- */
 /** الأنواع الفعّالة بالترتيب (المؤرشف مخفي) */
-export const types = memo(() => store.all('cylTypes').filter((t) => !t.archived).sort((a, b) => (a.order || 0) - (b.order || 0) || (a.createdAt || 0) - (b.createdAt || 0)));
+export const types = memoBy(() => [store.all('cylTypes')], () => store.all('cylTypes').filter((t) => !t.archived).sort((a, b) => (a.order || 0) - (b.order || 0) || (a.createdAt || 0) - (b.createdAt || 0)));
 export function typeId() {
   const d = store.getSettings().defaultTypeId;
   if (d && store.get('cylTypes', d)) return d;

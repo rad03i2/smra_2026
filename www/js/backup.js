@@ -90,7 +90,14 @@ async function prune() {
 }
 
 /** عند الإقلاع وعند الخروج: نسخة واحدة يوميًا (إن وُجدت بيانات) + نسخة في المجلد الخارجي إن اختير */
-export async function autoDaily() {
+let autoJob = null;
+export function autoDaily() {
+  if (store.syncState().cfg && !store.syncState().ready) return Promise.resolve(null);
+  if (autoJob) return autoJob;
+  autoJob = autoDailyOnce().finally(() => { autoJob = null; });
+  return autoJob;
+}
+async function autoDailyOnce() {
   const s = store.getSettings();
   if (!hasData()) return null;
   let name = null;

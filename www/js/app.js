@@ -69,12 +69,14 @@ function go(path, opts) {
   if (ROOTS.indexOf(name) >= 0) stack.length = 0; // التبويبات الرئيسية لا تكدّس
   else if (!opts.replace) stack.push(cur);
   location.replace(path);
+  schedule();
 }
 function back() {
   if (ui.closeTopSheet()) return true;
   if (stack.length) {
     saveScroll();
     location.replace(stack.pop());
+    schedule();
     return true;
   }
   if (parseRoute().name !== 'home') {
@@ -105,20 +107,29 @@ function onBackButton() {
 let rafId = 0;
 let deferred = false;
 let lastKey = null;
+let lastHash = null;
+let lastTop = '';
+let lastBody = '';
+let hardQueued = false;
+let lastDay = '';
 function isTyping() {
   const a = document.activeElement;
   return !!(a && (a.tagName === 'INPUT' || a.tagName === 'TEXTAREA') && $('view').contains(a));
 }
 // soft: لا ترسم أثناء الكتابة في حقل (حتى لا يضيع النص والتركيز) — تؤجَّل لحين مغادرة الحقل
 function schedule(soft) {
-  if (soft && isTyping()) {
+  if (soft && isTyping() && !SY.loading()) {
     deferred = true;
     return;
   }
+  if (!soft) hardQueued = true;
   if (rafId) return;
   rafId = requestAnimationFrame(() => {
     rafId = 0;
-    render();
+    const softFrame = !hardQueued;
+    hardQueued = false;
+    if (softFrame && isTyping() && !SY.loading()) { deferred = true; return; }
+    render(softFrame);
   });
 }
 document.addEventListener('focusout', () => {
@@ -142,7 +153,8 @@ function topbar(v, r) {
     (r.name === 'home' ? `<button class="tb-btn" data-act="hide-amt" aria-label="${store.getSettings().hideAmounts ? 'إظهار المبالغ' : 'إخفاء المبالغ'}">${icon(store.getSettings().hideAmounts ? 'eye-off' : 'eye')}</button>` : '') +
     cloudBtn() + `<button class="tb-btn" data-act="search" aria-label="بحث شامل">${icon('search')}</button>` +
     bellBtn();
-  $('top').innerHTML = `<div class="topbar">${v.bare ? '<span style="width:8px"></span>' : backBtn}<div class="title">${esc(v.title || '')}</div>${tools}</div>`;
+  const markup = `<div class="topbar">${v.bare ? '<span style="width:8px"></span>' : backBtn}<div class="title">${esc(v.title || '')}</div>${tools}</div>`;
+  if (markup !== lastTop) { $('top').innerHTML = markup; lastTop = markup; }
 }
 
 function tabsHtml() {
@@ -154,22 +166,29 @@ function tabsHtml() {
 
 // أول تشغيل بلا بيانات ← شاشة الترحيب
 function needsWelcome() {
-  if (SY.connected() && !SY.isManager()) return false; // المساعد لا يُعدّ المحل
+  if (SY.connected()) return false; // الحساب السحابي يدخل مباشرة إلى دفتره
   return !store.getSettings().onboarded && !store.all('movements').length && !store.all('customers').length;
 }
-function render() {
-  const r = parseRoute();
-  // الحسابات (إصدار 10): بلا جلسة ← الدخول؛ قبل أول سحب ← انتظار التحميل
-  const gate = SY.gateRequired() ? 'login' : SY.loading() ? 'cloud-wait' : '';
-  if (gate && r.name !== gate) { location.replace('#/' + gate); return; }
-  if (!gate && (r.name === 'login' || r.name === 'cloud-wait')) { stack.length = 0; location.replace('#/'); return; }
-  if (!gate && r.name !== 'welcome' && needsWelcome()) {
-    location.replace('#/welcome');
-    return;
+function render(soft) {
+  let r = parseRoute();
+  const loading = SY.loading();
+  const auth = SY.gateRequired();
+  // Resolve authentication and legacy welcome routes in the same frame as the content.
+  // Never display an empty or partial ledger as the real balance during first sync.
+  let target = '';
+  if (auth) target = 'login';
+  else if (loading || r.name === 'login' || r.name === 'cloud-wait' || (SY.connected() && r.name === 'welcome')) target = 'home';
+  else if (r.name !== 'welcome' && needsWelcome()) target = 'welcome';
+  if (target && r.name !== target) {
+    stack.length = 0;
+    location.replace(target === 'home' ? '#/' : '#/' + target);
+    r = { name: target, params: [], key: target };
   }
+  lastHash = location.hash;
+  lastDay = util.dayKey(util.now());
   let v;
   try {
-    v = ROUTES[r.name](r.params, ctx);
+    v = loading ? ROUTES['cloud-wait']([], ctx) : ROUTES[r.name](r.params, ctx);
   } catch (e) {
     console.error(e);
     v = { tab: 'home', title: 'خطأ', html: `<div class="note warn">${icon('alert')}<span>تعذّر عرض الشاشة: ${esc(e.message)}</span></div>` };
@@ -178,16 +197,26 @@ function render() {
   topbar(v, r);
   html.classList.toggle('bare', !!v.bare);
   html.classList.toggle('home-top', r.name === 'home');
+  html.classList.toggle('auth-screen', r.name === 'login');
+  html.classList.remove('booting');
   const view = $('view');
   // التابلت العريض (المرحلة 4): القائمة بجانب التفاصيل للزبائن والمعامل
   const split = wideSplit(r, v);
-  view.innerHTML = split
-    ? `<div class="wrap wide${changed ? ' page-in' : ''}"><div class="split"><aside class="pane-list">${split.list}</aside><div class="pane-main">${split.main}</div></div></div>`
-    : `<div class="wrap${v.wide ? ' wide' : ''}${changed ? ' page-in' : ''}">${v.html}</div>`;
-  if (split && split.sel) {
-    Array.prototype.forEach.call(view.querySelectorAll('.pane-list [data-href="' + split.sel + '"]'), (el) => el.classList.add('sel'));
+  const body = split
+    ? `<div class="wrap wide"><div class="split"><aside class="pane-list">${split.list}</aside><div class="pane-main">${split.main}</div></div></div>`
+    : `<div class="wrap${v.wide ? ' wide' : ''}">${v.html}</div>`;
+  // Background sync/backup status must not rebuild unchanged inputs, lists and cards.
+  if (!soft || changed || lastBody !== body) {
+    view.innerHTML = body;
+    lastBody = body;
+    if (split && split.sel) {
+      Array.prototype.forEach.call(view.querySelectorAll('.pane-list [data-href="' + split.sel + '"]'), (el) => el.classList.add('sel'));
+    }
+    ui.hydrateMoney(view);
   }
-  ui.hydrateMoney(view);
+  const rec = $('tabs').querySelector('.tab-rec');
+  if (rec) rec.disabled = loading;
+  Array.prototype.forEach.call($('tabs').querySelectorAll('[data-tab]'), (b) => { b.disabled = loading && b.getAttribute('data-tab') !== 'home'; });
   Array.prototype.forEach.call(document.querySelectorAll('#tabs [data-tab]'), (b) => {
     b.classList.toggle('on', b.getAttribute('data-tab') === v.tab);
   });
@@ -233,7 +262,7 @@ function applyTheme() {
   if (Plugins.Droid) {
     Plugins.Droid.setBars({ status: '#065f46', nav: t === 'dark' ? '#121c18' : '#ffffff', lightNav: t !== 'dark' }).catch(() => {});
   }
-  schedule();
+  schedule(true);
 }
 if (mq) {
   const onMq = () => { if (store.getSettings().theme === 'auto') applyTheme(); };
@@ -261,25 +290,38 @@ async function boot() {
   bindForms(ctx);
   await Promise.all([store.open(), ui.loadSprite()]);
   LK.initLock(ctx);
-  store.on(() => schedule(true));
-  SY.onStatus(() => { paintCloud(); if (/^#\/(cloud-wait|account)/.test(location.hash)) schedule(true); });
-  SY.onSessionLost(() => { toast('انتهت الجلسة، سجّل الدخول من جديد', { kind: 'err' }); schedule(); });
+  store.on((info) => {
+    // A page of the initial download is not a complete ledger. Draw only when ready.
+    if (SY.loading() && info && info.type !== 'sync' && info.type !== 'wipe') return;
+    if (info && info.type === 'sync') {
+      if (SY.gateRequired() || SY.loading() || parseRoute().name === 'login' || $('tabs').querySelector('.tab-rec').disabled) { schedule(); return; }
+    }
+    schedule(true);
+  });
+  SY.onStatus(() => { paintCloud(); if (SY.loading()) schedule(true); });
+  SY.onSessionLost(() => { while (ui.closeTopSheet()) {} toast('انتهت الجلسة، سجّل الدخول من جديد', { kind: 'err' }); schedule(); });
   SY.onRemoteLogs((logs) => {
     const l = logs[logs.length - 1];
     toast(`${l.by}: ${l.text}` + (logs.length > 1 ? ` (+${logs.length - 1})` : ''), { icon: 'cloud-down', ms: 4000 });
   });
-  SY.start();
+  window.addEventListener('hashchange', () => { if (location.hash !== lastHash) schedule(); });
   applyTheme();
-  window.addEventListener('hashchange', () => schedule());
+  if (rafId) { cancelAnimationFrame(rafId); rafId = 0; hardQueued = false; }
   render();
+  // Let the native WebView paint the local content before optional startup work.
+  requestAnimationFrame(() => requestAnimationFrame(() => {
+    SY.start();
+    N.initNotify(ctx);
+    PR.initPrint();
+    UP.initUpdate(ctx);
+  }));
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden && lastDay !== util.dayKey(util.now())) schedule(true);
+  });
   if (store.status.memOnly) toast('تحذير: التخزين غير متاح — البيانات لن تُحفظ!', { kind: 'err', ms: 8000 });
   if (store.status.recovered) toast(`استُعيدت ${store.status.recovered} حركة من المرآة بعد انقطاع مفاجئ`, { kind: 'ok', ms: 5000 });
   // النسخة اليومية الداخلية بعد استقرار الواجهة
   setTimeout(() => { BK.autoDaily().catch((e) => console.warn('backup', e)); }, 2500);
-  N.initNotify(ctx);
-  PR.initPrint();
-  UP.initUpdate(ctx);
-
   if (Plugins.App) {
     Plugins.App.addListener('backButton', onBackButton);
     // عند الخروج: النسخة اليومية إن لم تُؤخذ اليوم (+ المجلد الخارجي)

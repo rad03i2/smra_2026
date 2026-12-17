@@ -79,6 +79,7 @@ export function compute(data, opts) {
   const s = data.settings || {};
   const nowMs = (opts && opts.now) || Date.now();
   const lateDays = s.debtAgeAlertDays || 30;
+  const todayStart = startOfDay(nowMs);
   const cust = {};
   const fac = {};
   (data.customers || []).forEach((c) => {
@@ -196,7 +197,7 @@ export function compute(data, opts) {
   Object.keys(cust).forEach((id) => {
     const c = cust[id];
     c.oldestUnpaidAt = c.B > 0 && c.head < c.lots.length ? c.lots[c.head][0] : 0;
-    c.debtDays = c.oldestUnpaidAt ? Math.max(0, Math.round((startOfDay(nowMs) - startOfDay(c.oldestUnpaidAt)) / DAY)) : 0;
+    c.debtDays = c.oldestUnpaidAt ? Math.max(0, Math.round((todayStart - startOfDay(c.oldestUnpaidAt)) / DAY)) : 0;
     c.age = c.B > 0 ? ageBucket(c.debtDays) : -1;
     c.status = c.B > 0 ? (c.debtDays > lateDays ? 'late' : 'debt') : (c.B < 0 ? 'credit' : 'clear');
     if (c.B > 0) { debtTotal += c.B; debtors++; }
@@ -204,7 +205,7 @@ export function compute(data, opts) {
     if (c.H > 0) heldCount++;
     if (c.H < 0) negHeld.push(id);
     if (c.status === 'late') late++;
-    c.need = need(c, nowMs);
+    c.need = need(c, todayStart);
     delete c.lots; delete c.head; delete c.cr;
     list.push(c);
   });
@@ -299,14 +300,14 @@ function dayAdd(d, m, x, debtInc) {
 }
 
 // توقّع حاجة الزبون (6.6): وسيط الفترة بين أيام الشراء ومتوسط العدد. يحتاج 3 شراءات على الأقل.
-function need(c, nowMs) {
+function need(c, todayStart) {
   const ds = c.saleDays;
   if (ds.length < 3) return null;
   const gaps = [];
   for (let k = 1; k < ds.length; k++) gaps.push(Math.round((ds[k] - ds[k - 1]) / DAY));
   const every = Math.max(1, Math.round(median(gaps)));
   const qty = Math.max(1, Math.round(c.saleQtys.reduce((p, q) => p + q, 0) / c.saleQtys.length));
-  const since = Math.round((startOfDay(nowMs) - ds[ds.length - 1]) / DAY);
+  const since = Math.round((todayStart - ds[ds.length - 1]) / DAY);
   return { every, qty, since, dueIn: every - since };
 }
 

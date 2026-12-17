@@ -131,7 +131,7 @@ async function attachAccount(r) {
   await S.setSyncCfg(cfg);
 }
 
-export async function login(username, password) {
+export async function login(username, password, opt) {
   if (connected()) return;
   const name = (username || '').trim().toLowerCase();
   if (!name || !password) throw new Error(MSG['bad credentials']);
@@ -143,6 +143,14 @@ export async function login(username, password) {
   try { await attachAccount(r); } catch (e) {
     await rpc('logout', { p_token: r.token }, 4000).catch(() => {});
     throw e;
+  }
+  // The login UI may proceed as soon as the authenticated session is saved.
+  // A fresh device still gates data entry until the first pull is complete.
+  if (opt && opt.background) {
+    set({ state: 'sync', err: '' });
+    const token = cfg().token;
+    setTimeout(() => { if (cfg() && cfg().token === token) { rt.open(); syncNow(); } }, 80);
+    return;
   }
   rt.open();
   return syncNow({ loud: true });
@@ -194,27 +202,31 @@ export const deleteUser = (id) => teamCall('user_delete', { p_user: id });
 /* ───── السحب والرفع ───── */
 let onRemote = null; // app.js: إشعار بما سجّله الآخرون
 export function onRemoteLogs(fn) { onRemote = fn; }
-async function pull() {
+async function pull(token) {
   const first = !S.syncState().ready;
   for (let guard = 0; guard < 60; guard++) {
     let since = S.syncState().lastPull || '1970-01-01T00:00:00Z';
     // الصفحة الأولى تتداخل 5 ثوانٍ: معاملة رفع بدأت قبل المؤشر وانتهت بعده لا تضيع (التطبيق متكرر بلا ضرر)
     if (guard === 0 && S.syncState().lastPull) { const t = Date.parse(since); if (t) since = new Date(t - 5000).toISOString(); }
     const r = await authed('sync_pull', { p_since: since });
+    if (!cfg() || cfg().token !== token) return;
     if (!r || !r.n) break;
     const res = await S.applyRemote(r.items || [], user() ? user().display : '');
+    if (!cfg() || cfg().token !== token) return;
     await S.setLastPull(r.cursor);
     if (!first && res.logs.length && onRemote) onRemote(res.logs);
     if (r.n < 2000) break;
   }
-  if (first) await S.setSyncReady(true);
+  if (first && cfg() && cfg().token === token) await S.setSyncReady(true);
 }
-async function push() {
+async function push(token) {
   if (!S.syncState().ready) return;
   for (let guard = 0; guard < 60; guard++) {
+    if (!cfg() || cfg().token !== token) return;
     const items = S.dirtyItems(300);
     if (!items.length) return;
     await authed('sync_push', { p_items: items.map((x) => ({ kind: x.kind, id: x.id, ts: x.ts, data: x.data })) });
+    if (!cfg() || cfg().token !== token) return;
     await S.markPushed(items);
     rt.ping();
   }
@@ -227,19 +239,22 @@ export async function syncNow(opt) {
   if (!connected()) return;
   if (st.busy) { again = true; return; }
   st.busy = true;
+  const token = cfg().token;
   if (opt.loud || st.state !== 'ok') set({ state: 'sync', err: '' });
   try {
-    await pull();
-    await push();
+    await pull(token);
+    if (cfg() && cfg().token === token) await push(token);
     skip = 0;
     st.busy = false;
-    st.at = Date.now();
-    set({ state: 'ok', err: '' });
-    notify();
-    beat();
+    if (cfg() && cfg().token === token) {
+      st.at = Date.now();
+      set({ state: 'ok', err: '' });
+      notify();
+      beat();
+    }
   } catch (e) {
     st.busy = false;
-    if (!(await expired(e))) { skip = 3; set({ state: typeof navigator !== 'undefined' && navigator.onLine === false ? 'offline' : 'err', err: friendly(e) }); }
+    if (cfg() && cfg().token === token && !(await expired(e))) { skip = 3; set({ state: typeof navigator !== 'undefined' && navigator.onLine === false ? 'offline' : 'err', err: friendly(e) }); }
     if (opt.loud) throw new Error(friendly(e));
   }
   if (again) { again = false; setTimeout(syncNow, 150); }

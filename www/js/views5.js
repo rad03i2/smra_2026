@@ -30,9 +30,10 @@ export function cloudBtn() {
 }
 export function paintCloud() {
   const b = document.getElementById('tb-cloud');
-  if (b) b.innerHTML = cloudBtnInner();
+  const paint = (el, markup) => { if (el && el._markup !== markup) { el.innerHTML = markup; el._markup = markup; } };
+  if (b) paint(b, cloudBtnInner());
   const a = document.getElementById('acc-sync');
-  if (a) a.innerHTML = syncCard();
+  if (a) paint(a, syncCard());
 }
 
 function statusLine() {
@@ -70,33 +71,36 @@ export function profileCard(u) {
 /* ───── الدخول إلى حساب موجود ───── */
 function login(p, ctx) {
   const st = ctx.state('login', { err: '', busy: false, username: '' });
-  const hero = `<div class="login-hero"><div class="login-mark">${icon('flame-fill')}</div><h2>وكيل الغاز</h2>` +
-    '<p>أهلًا بك، سجّل الدخول إلى حسابك</p></div>';
-  const err = st.err ? `<div role="alert" class="note bad" style="margin-bottom:12px">${icon('alert')}<span>${esc(st.err)}</span></div>` : '';
-  const body = '<form data-form="sb-login" class="card" method="post">' +
-    '<div class="field"><label for="login-user">اسم المستخدم أو البريد الإلكتروني</label>' +
-    `<input id="login-user" class="input ltr" name="username" value="${esc(st.username)}" autocomplete="username" autocapitalize="none" autocorrect="off" spellcheck="false" enterkeyhint="next" dir="ltr" required></div>` +
-    '<div class="field"><label for="login-password">كلمة المرور</label><div class="pw">' +
-    '<input id="login-password" class="input ltr" name="password" type="password" autocomplete="current-password" enterkeyhint="go" dir="ltr" required>' +
+  const hero = '<div class="auth-hero"><div class="auth-brand"><span class="auth-mark">' + icon('flame-fill') +
+    '</span><span>سمرة<small>وكيل الغاز</small></span></div><div class="auth-welcome"><h1>أهلًا بعودتك</h1></div></div>';
+  const err = st.err ? `<div role="alert" class="note bad auth-error">${icon('alert')}<span>${esc(st.err)}</span></div>` : '';
+  const body = '<form data-form="sb-login" class="auth-form card" method="post">' +
+    '<h2>تسجيل الدخول</h2><p class="auth-sub">حساب المدير أو المشرف</p>' + err +
+    '<div class="field"><label for="login-user">اسم المستخدم أو البريد الإلكتروني</label><div class="auth-input">' + icon('user') +
+    `<input id="login-user" class="input ltr" name="username" value="${esc(st.username)}" autocomplete="username" autocapitalize="none" autocorrect="off" spellcheck="false" enterkeyhint="next" placeholder="اسم المستخدم" dir="ltr" required></div></div>` +
+    '<div class="field"><label for="login-password">كلمة المرور</label><div class="pw auth-input">' + icon('lock') +
+    '<input id="login-password" class="input ltr" name="password" type="password" autocomplete="current-password" enterkeyhint="go" dir="ltr" placeholder="••••••••" required>' +
     `<button type="button" class="pw-eye" data-act="pw-eye" aria-label="إظهار كلمة المرور">${icon('eye')}</button></div></div>` +
-    `<button class="btn primary big block" type="submit"${st.busy ? ' disabled' : ''}>${st.busy ? 'جارٍ الدخول…' : 'تسجيل الدخول'}</button></form>`;
-  return { tab: 'home', title: 'تسجيل الدخول', bare: true, tools: '', html: `<div class="welcome login entrance">${hero}${err}${body}</div>` };
+    `<button class="btn primary big block auth-submit" type="submit"${st.busy ? ' disabled aria-busy="true"' : ''}>${st.busy ? 'جارٍ الدخول…' : 'تسجيل الدخول ' + icon('chevron-left', 's')}</button></form>`;
+  return { tab: 'home', title: 'تسجيل الدخول', bare: true, tools: '', html: `<div class="auth-page">${hero}${body}</div>` };
 }
 
 function cloudWait(p, ctx) {
   const s = SY.status();
   const bad = s.state === 'err' || s.state === 'offline';
-  const html = `<div class="welcome login"><div class="w-hero"><div class="ei">${icon('cloud-down')}</div><h2>جارٍ تحميل بياناتك</h2>` +
-    `<p>${SY.user() ? 'أهلًا ' + esc(SY.user().display) + ' — ' : ''}أول مرة على هذا الجهاز تُنزَّل البيانات من السحابة</p></div>` +
-    (bad ? `<div class="note bad">${icon('alert')}<span>${esc(s.err || 'لا يوجد اتصال بالإنترنت')}</span></div>` +
+  // الرئيسية تظهر منذ توثيق الحساب، والأرقام الحقيقية تُعرض عند اكتمال السحب الأول.
+  const cards = [['cash','نقد اليوم'],['debt','ديون الزبائن'],['tank','ممتلئ'],['tank-o','قشر']].map(([ic,label]) =>
+    `<div class="stat"><div class="lbl"><span class="si">${icon(ic)}</span>${label}</div><div class="val">—</div><div class="sub">بانتظار البيانات</div></div>`).join('');
+  const html = `<div class="hero flush"><div class="hero-date">أهلًا ${esc(SY.user() ? SY.user().display : '')}</div><div class="hero-grid">${cards}</div></div>` +
+    (bad ? `<div class="note bad">${icon('alert')}<span>${esc(s.err || 'لا يوجد اتصال بالإنترنت')} — نحتاج أول مزامنة لعرض الأرصدة الصحيحة.</span></div>` +
       `<div class="btn-row" style="margin-top:12px"><button class="btn primary big" data-act="sb-sync">${icon('refresh')}أعد المحاولة</button>` +
-      `<button class="btn big" data-act="sb-logout">${icon('logout')}خروج</button></div>` :
-      '<div class="card cloud-wait"><div class="spin"></div><b>لحظات…</b></div>') + '</div>';
-  return { tab: 'home', title: 'المزامنة', bare: true, tools: '', html };
+      '<button class="btn big" data-act="sb-logout">خروج</button></div>' :
+      '<div class="card cloud-wait" role="status"><div class="spin"></div><b>جارٍ استلام دفتر المحل لأول مرة…</b><p class="faint">ستظهر أرقامك فور اكتمال المزامنة.</p></div>');
+  return { tab: 'home', title: 'وكيل الغاز', tools: '', html };
 }
 
 /* ───── الحساب والفريق ───── */
-let teamLoading = false;
+let teamLoading = false, teamError = false;
 function account(p, ctx) {
   if (!SY.available()) {
     return { tab: 'more', title: 'الحساب والمزامنة', back: true,
@@ -112,9 +116,9 @@ function account(p, ctx) {
     `<div class="note info" style="margin-top:12px">${icon('shield')}<span>البيانات محفوظة في السحابة. الجهاز يحتفظ بنسخة للعمل بلا إنترنت فقط، وتُمسح عند الخروج.</span></div>`;
   if (mgr) {
     const team = SY.teamList();
-    if (!team && !teamLoading) {
+    if (!team && !teamLoading && !teamError) {
       teamLoading = true;
-      SY.loadTeam().catch((e) => toast(e.message, { kind: 'err' })).then(() => { teamLoading = false; ctx.schedule(true); });
+      SY.loadTeam().catch(() => { teamError = true; }).then(() => { teamLoading = false; ctx.schedule(true); });
     }
     html += `<div class="section"><div class="section-h"><h3>الفريق</h3><button class="link" data-act="sb-team-new">${icon('user-plus', 's')}إضافة مشرف</button></div>` +
       (team ? `<div class="list">${team.map((x) => `<div class="row tap" data-act="sb-team-edit" data-id="${esc(x.id)}">` +
@@ -122,7 +126,7 @@ function account(p, ctx) {
         `<span class="rt"><b>${esc(x.display)}${x.active ? '' : ' <small class="t-red">(موقوف)</small>'}</b><span><bdi dir="ltr">${esc(x.username)}</bdi> · ${roleName(x.role)} · ${esc(ago(x.ago))}</span></span>` +
         `${icon('chevron-left', 's faint')}</div>`).join('')}</div>` +
         (team.length < 2 ? '<p class="faint login-hint">أضف مشرفًا ليسجّل من جهازه وترى كل شيء فورًا عندك.</p>' : '')
-        : '<div class="card cloud-wait"><div class="spin"></div></div>') + '</div>';
+        : (teamError ? '<div class="card"><p class="faint">تعذّر تحميل الفريق.</p><button class="btn block" data-act="sb-team-retry">حاول مرة أخرى</button></div>' : '<div class="card cloud-wait"><div class="spin"></div></div>')) + '</div>';
   } else {
     html += '<p class="faint login-hint">الأسعار وإعدادات المحل يغيّرها المدير فقط.</p>';
   }
@@ -195,6 +199,7 @@ export const actions5 = {
     location.replace('#/login');
     ctx.schedule();
   },
+  'sb-team-retry'(el, ctx) { teamError = false; ctx.schedule(); },
   'sb-team-new'(el, ctx) { if (SY.isManager()) teamSheet(null, ctx); },
   'sb-team-edit'(el, ctx) {
     if (!SY.isManager()) return;
@@ -204,16 +209,18 @@ export const actions5 = {
   },
 };
 
-async function submitAuth(ctx, fn) {
+async function submitAuth(ctx, fn, form) {
   const st = ctx.state('login');
   if (st.busy) return;
   st.busy = true; st.err = '';
-  ctx.schedule();
+  // Keep the same form mounted, including the typed credentials, until verification ends.
+  const button = form && form.querySelector('[type=submit]');
+  if (button) { button.disabled = true; button.setAttribute('aria-busy', 'true'); button.textContent = 'جارٍ الدخول…'; }
   try {
     await fn();
-    st.busy = false; st.username = '';
+    st.busy = false; st.username = ''; teamError = false;
     sfx.play('success'); haptic('success');
-    location.replace('#/');
+    if (ctx.go) ctx.go('#/'); else location.replace('#/');
   } catch (e) {
     st.busy = false;
     st.err = e.message;
@@ -226,7 +233,7 @@ export const forms5 = {
     const st = ctx.state('login');
     st.username = (data.username || '').trim();
     if (!st.username || !data.password) { st.err = 'اكتب اسم المستخدم وكلمة المرور'; ctx.schedule(); return; }
-    return submitAuth(ctx, () => SY.login(st.username, data.password));
+    return submitAuth(ctx, () => SY.login(st.username, data.password, { background: true }), form);
   },
 };
 

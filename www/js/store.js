@@ -44,7 +44,7 @@ const mem = {}; // table -> Map(id -> rec) شاملة المحذوف
 let settings = Object.assign({}, DEFAULT_SETTINGS);
 let version = 0;
 const listeners = [];
-const cache = {}; // table -> { v, arr }
+const cache = {}; // table -> filtered array, invalidated only when that table changes
 export const status = { persisted: null, memOnly: false, recovered: 0, error: '' };
 
 TABLES.forEach((t) => { mem[t] = new Map(); });
@@ -108,6 +108,7 @@ export async function open() {
     status.memOnly = true;
     status.error = String((e && e.message) || e);
   }
+  TABLES.forEach((name) => { delete cache[name]; });
   await recoverWal();
   await migrate();
   await seed();
@@ -168,10 +169,10 @@ export function ver() { return version; }
 // كل السجلات غير المحذوفة (مصفوفة مخزّنة مؤقتًا حتى أول كتابة)
 export function all(table) {
   const c = cache[table];
-  if (c && c.v === version) return c.arr;
+  if (c) return c;
   const arr = [];
   mem[table].forEach((r) => { if (!r.deleted) arr.push(r); });
-  cache[table] = { v: version, arr };
+  cache[table] = arr;
   return arr;
 }
 // شاملة المحذوف (للنسخ الاحتياطي وسلة المحذوفات)
@@ -225,6 +226,7 @@ async function commit(ops, logRec, remote) {
   }
   ops.forEach((o) => mem[o.table].set(o.rec.id, o.rec));
   if (logRec) mem.log.set(logRec.id, logRec);
+  Object.keys(tables).forEach((name) => { delete cache[name]; });
   version++;
 }
 
@@ -377,6 +379,7 @@ export async function replaceAll(data) {
   }
   TABLES.forEach((name) => {
     mem[name] = new Map();
+    delete cache[name];
     (data[name] || []).forEach((r) => { if (r && r.id) mem[name].set(r.id, r); });
   });
   settings = ns;
@@ -428,7 +431,7 @@ export function sharedSettings() {
 }
 export async function setSyncCfg(cfg) { sync.cfg = cfg; if (cfg) delete sync.resumeUser; await saveSync(); emit({ type: 'sync' }); }
 export async function setSyncReady(v) { sync.ready = !!v; await saveSync(); if (v) await seed(); version++; emit({ type: 'sync' }); }
-export async function setLastPull(c) { if (c) { sync.lastPull = c; await saveSync(); } }
+export async function setLastPull(c) { if (c && c !== sync.lastPull) { sync.lastPull = c; await saveSync(); } }
 export function pendingCount() { return Object.keys(sync.dirty).length; }
 
 /** السجلات المعلّقة للرفع ← [{ kind, id, ts, data }] */
@@ -523,7 +526,7 @@ export async function wipeAll() {
   } else {
     sync = { cfg: sync.cfg, lastPull: '', ready: false, dirty: {}, setTs: 0 };
   }
-  TABLES.forEach((name) => { mem[name] = new Map(); });
+  TABLES.forEach((name) => { mem[name] = new Map(); delete cache[name]; });
   settings = keepSettings;
   try { localStorage.setItem(WAL_KEY, '[]'); } catch (e) { /* لا شيء */ }
   version++;

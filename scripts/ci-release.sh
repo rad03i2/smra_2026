@@ -5,15 +5,14 @@ set -euo pipefail
 N="${BUILD_NUMBER:?}"
 SRC="android/app/build/outputs/apk/release/app-release.apk"
 [ -f "$SRC" ] || { echo "::error::لم يُبنَ $SRC"; exit 1; }
-# تحقّق من الحزمة نفسها قبل النشر، بما في ذلك النسخة المدمجة من نموذج اللغة.
-VOICE_SUM="$(sed -n 's/^SUM=//p' scripts/build-offline-voice.sh)"
-test -n "$VOICE_SUM"
-unzip -p "$SRC" assets/voice/arabic.bin | sha256sum | grep -F "$VOICE_SUM"
-for abi in arm64-v8a armeabi-v7a x86_64 x86; do
-  unzip -tq "$SRC" "lib/$abi/libsamra_voice.so"
-done
-unzip -tq "$SRC" assets/public/img/manager.webp
-echo "Verified APK: model SHA-256, voice libraries and manager portrait"
+# لا ننشر تحديثًا يحتوي على النموذج القديم أو مكتباته ولو بقيت في مجلد بناء سابق.
+ENTRIES="$(unzip -Z1 "$SRC")"
+if grep -Eq '^(assets/voice/|lib/[^/]+/libsamra_voice[.]so$)' <<< "$ENTRIES"; then
+  echo "::error::Unexpected embedded speech model or voice library"
+  exit 1
+fi
+unzip -tq "$SRC" assets/public/img/manager.webp 'assets/public/sounds/*.wav'
+echo "Verified APK: system speech, no bundled voice engine, app sounds and manager portrait"
 OUT="${RUNNER_TEMP:-/tmp}/gas-agent.apk"
 cp "$SRC" "$OUT"
 SIZE="$(du -k "$OUT" | cut -f1)"

@@ -78,14 +78,14 @@ function exportScreen() {
 
 function voiceScreen() {
   const local = V.isNative();
-  const html = `<div class="card"><div class="rc-h"><span class="ri c-green">${icon('mic')}</span><b>${local ? 'العربية مدمجة في التطبيق' : 'الصوت في المتصفح'}</b></div>` +
-    `<p class="faint">${local ? 'يُحلّل هاتفك الكلام محليًا حتى بدون إنترنت. لا تحتاج إلى تنزيل لغة أو تغيير إعدادات الهاتف.' : 'النسخة المثبّتة على أندرويد تتضمن حزمة العربية. قد يحتاج المتصفح إلى اتصال بالإنترنت.'}</p>` +
+  const html = `<div class="card"><div class="rc-h"><span class="ri c-green">${icon('mic')}</span><b>${local ? 'التعرّف على الكلام من الهاتف' : 'الصوت في المتصفح'}</b></div>` +
+    '<p class="faint">تُستخدم خدمة الصوت في جهازك للتعرّف على العربية. قد تتطلب اتصالًا بالإنترنت.</p>' +
     (V.supported() ? `<button class="btn primary block" data-act="voice-test">${icon('mic')}جرّب الصوت</button>` : '') +
     `</div><div class="section">${sectionHead('للهجة العراقية')}<div class="card"><ul class="tips">` +
     '<li>اضغط مطوّلًا على «سجّل» وتكلّم، ثم اترك الزر حين تنتهي.</li>' +
     '<li>جرّب «رضوان أخذ ثلاث قناني» أو «سجّل ثلاث تلاف على رضوان عبد الهادي».</li>' +
     '<li>راجع الاسم والمبلغ قبل «تأكيد». يمكنك لمس النص لتصحيحه.</li></ul></div></div>';
-  return { tab: 'more', title: 'الصوت بلا إنترنت', back: true, html };
+  return { tab: 'more', title: 'الإدخال الصوتي', back: true, html };
 }
 
 export const ROUTES4 = { types, export: exportScreen, voice: voiceScreen };

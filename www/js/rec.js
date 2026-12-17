@@ -1,7 +1,7 @@
 // شيت «سجّل» (القسم 9.1): حقل نص + معاينة حيّة مع كل حرف + شرائح الاختيار + تأكيد بضغطة (لا تسجيل بلا تأكيد).
 // بعد التأكيد تُغلق النافذة عند نجاح الحفظ. سجل آخر 20 أمرًا (سهم للأعلى أو شرائح «آخر الأوامر»).
 import { icon, toast, openSheet, confirmBox } from './ui.js';
-import { voiceHints, cleanTranscript } from './voice-model.js';
+import { cleanTranscript } from './voice-model.js';
 import * as V from './voice.js';
 import { esc, fmtNum, fmtMoney, normAr, now, toLatin } from './util.js';
 import { haptic, sfx, fxFor } from './fx.js';
@@ -364,28 +364,27 @@ export function recSheet(prefill, opts) {
       const setHeard = (t) => {
         t = cleanTranscript(t);
         if (!t) return;
+        if (heard && inp.value === t) return;
         heard = true;
         inp.value = t;
         st.pick = null; st.option = null;
-        draw();
+        // نعرض النص فورًا، ونطابقه مع دفتر الزبائن مرة واحدة عند انتهاء الكلام.
         ok.disabled = true;
       };
-      const startVoice = (hold) => {
+      const startVoice = () => {
         if (saving) return;
         heard = false;
         inp.blur();
         micUi(true);
         haptic(opts.hold ? 'medium' : 'light');
         return V.start({
-            hold: !!hold,
-            hints: V.isNative() ? voiceHints(M.recentCustomers(5)) : '',
             onState(state) {
               if (state !== 'processing') return;
               micUi(false);
               mic.disabled = true;
               ok.disabled = true;
               card.className = 'rec-card listen';
-              card.textContent = 'جارٍ تحليل الكلام على هاتفك…';
+              card.textContent = 'جارٍ التعرّف على الكلام…';
             },
             onPartial: setHeard,
             onFinal: setHeard,
@@ -409,7 +408,7 @@ export function recSheet(prefill, opts) {
         mic.addEventListener('pointerdown', (e) => {
           downAt = Date.now(); held = false;
           if (V.listening()) return;
-          timer = setTimeout(() => { held = true; startVoice(true); }, 380);
+          timer = setTimeout(() => { held = true; startVoice(); }, 380);
           e.preventDefault();
         });
         const up = () => {
@@ -425,7 +424,7 @@ export function recSheet(prefill, opts) {
         mic.addEventListener('click', (e) => e.preventDefault());
       }
       if (opts.voice && V.supported()) {
-        startVoice(opts.hold);
+        startVoice();
         if (opts.hold) {
           card.className = 'rec-card listen';
           card.innerHTML = '<div class="listen-t"><span class="pulse"></span>تكلّم الآن… واترك الزر حين تنتهي</div>';

@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { voiceHints, cleanTranscript } from '../www/js/voice-model.js';
+import { cleanTranscript } from '../www/js/voice-model.js';
 import { parse } from '../www/js/parser.js';
 
 const customers = [{ id: 'r', name: 'رضوان عبد الهادي' }];
@@ -21,12 +21,22 @@ test('قناني وقشر بالحرف العراقي', () => {
   assert.equal(e.customer.id, 'r');
 });
 
-test('تلميحات التعرف لا تضم هواتف أو أرقام أو أكثر من خمسة أسماء', () => {
-  const ids = Array.from({ length: 7 }, () => ({ name: 'علي 123 ٤٥٦', phone: '07000000' }));
-  assert.equal(voiceHints(ids), 'علي، علي، علي، علي، علي');
+test('لا يستدعي تجهيز الواجهة خدمة الميكروفون أو يطلب تنزيلًا', async () => {
+  const calls = [];
+  const Voice = {
+    addListener(k, cb) { calls.push(k); },
+    prepare() { calls.push('prepare'); },
+    start() { calls.push('start'); },
+  };
+  globalThis.window = { Capacitor: { Plugins: { Voice }, isNativePlatform: () => true } };
+  const V = await import('../www/js/voice.js?boot');
+  await V.prepare();
+  await V.prepare();
+  assert.deepEqual(calls, ['partial', 'final', 'level', 'state', 'error']);
+  assert.equal(V.listening(), false);
 });
 
-test('التحليل المحلي يحتفظ بجلسة واحدة ويتجاهل ردود تسجيل ملغى', async () => {
+test('التعرّف من الهاتف يتجاهل التسجيل الملغى ويرسل معرّف الجلسة فقط', async () => {
   const f = {}, requests = [], out = [];
   const Voice = {
     addListener(k, cb) { f[k] = cb; },
@@ -35,21 +45,39 @@ test('التحليل المحلي يحتفظ بجلسة واحدة ويتجاه�
   };
   globalThis.window = { Capacitor: { Plugins: { Voice }, isNativePlatform: () => true } };
   const V = await import('../www/js/voice.js');
-  const h = { hold: true, hints: voiceHints(customers), onFinal: (t) => out.push(t), onState: (s) => out.push(s) };
+  const h = { onPartial: (t) => out.push(t), onFinal: (t) => out.push(t), onState: (s) => out.push(s) };
   await V.prepare();
   await V.start(h);
   V.cancel();
   await V.start(h);
   const id = requests[1].id;
   assert.notEqual(id, requests[0].id);
-  assert.deepEqual(requests[1], { id, hold: true, hints: customers[0].name });
+  assert.deepEqual(requests[1], { id });
   f.final({ id: requests[0].id, text: 'قديم' });
   f.state({ id: requests[0].id, state: 'end' });
   assert.ok(V.listening());
+  f.partial({ id, text: 'رضوان' });
   await V.stop();
   f.state({ id, state: 'processing' });
   f.final({ id, text: 'رضوان أخذ 3' });
   f.state({ id, state: 'end' });
-  assert.deepEqual(out, ['processing', 'رضوان أخذ 3', 'end']);
+  assert.deepEqual(out, ['رضوان', 'processing', 'رضوان أخذ 3', 'end']);
+  assert.equal(V.listening(), false);
+});
+
+test('رفض الإذن أو تعذّر تشغيل خدمة الهاتف لا يترك زر التسجيل عالقًا', async () => {
+  let count = 0;
+  const Voice = {
+    addListener() {},
+    async start() { if (!count++) throw Object.assign(new Error('permission'), { code: 'DENIED' }); },
+    async cancel() {},
+  };
+  globalThis.window = { Capacitor: { Plugins: { Voice }, isNativePlatform: () => true } };
+  const V = await import('../www/js/voice.js?denied');
+  await assert.rejects(V.start(), { code: 'DENIED' });
+  assert.equal(V.listening(), false);
+  await V.start();
+  assert.equal(V.listening(), true);
+  V.cancel();
   assert.equal(V.listening(), false);
 });

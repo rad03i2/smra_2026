@@ -1,4 +1,4 @@
-// في Android يلتقط الميكروفون محليًا ويحلّل Whisper التسجيل بعد الإيقاف. المتصفح يستخدم Web Speech.
+// على أندرويد نستخدم خدمة الهاتف الافتراضية، وفي المتصفح Web Speech.
 const Cap = window.Capacitor || null;
 const P = (Cap && Cap.Plugins) || {};
 const nativeV = !!(Cap && Cap.isNativePlatform && Cap.isNativePlatform() && P.Voice);
@@ -42,11 +42,8 @@ function wire() {
   return wired;
 }
 
-/** يجهّز المستمعين والمعرّف مسبقًا (عند الإقلاع وفتح «سجّل») حتى يبدأ الاستماع لحظة الضغط */
-export function prepare() {
-  if (!nativeV) return Promise.resolve();
-  return wire().then(() => (P.Voice.prepare ? P.Voice.prepare() : null)).catch(() => {});
-}
+// ربط الأحداث فقط. لا نفتح الميكروفون ولا ننشئ خدمة صوت عند بدء التطبيق.
+export function prepare() { return wire(); }
 
 export function start(h) {
   h = h || {};
@@ -56,7 +53,7 @@ export function start(h) {
     active = a;
     if (!wired) wire();
     // لا await قبل البدء: الطلب يُرسل فورًا
-    return P.Voice.start({ id: a.id, hints: h.hints || '', hold: !!h.hold }).catch((e) => {
+    return P.Voice.start({ id: a.id }).catch((e) => {
       if (active !== a) return;
       clearTimeout(a.stopTimer);
       active = null;
@@ -95,9 +92,9 @@ function watchEnd(a) {
   a.stopTimer = setTimeout(() => {
     if (active !== a) return;
     cancel();
-    if (!a.web && a.h.onError) a.h.onError('طال تحليل الصوت. جرّب جملة أقصر.');
+    if (!a.web && a.h.onError) a.h.onError('تأخرت استجابة خدمة الصوت في الهاتف. حاول مجددًا.');
     if (a.h.onEnd) a.h.onEnd();
-  }, a.web ? 5000 : 90000);
+  }, a.web ? 5000 : 8000);
 }
 export function stop() {
   const a = active;

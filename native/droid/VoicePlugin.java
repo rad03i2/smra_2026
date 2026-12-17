@@ -1,12 +1,13 @@
 package com.gasagent.app;
 
 import android.Manifest;
-import android.content.res.AssetManager;
-import android.media.AudioFormat;
-import android.media.AudioRecord;
-import android.media.MediaRecorder;
+import android.content.Intent;
+import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.speech.RecognitionListener;
+import android.speech.RecognizerIntent;
+import android.speech.SpeechRecognizer;
 
 import com.getcapacitor.JSObject;
 import com.getcapacitor.PermissionState;
@@ -17,80 +18,23 @@ import com.getcapacitor.annotation.CapacitorPlugin;
 import com.getcapacitor.annotation.Permission;
 import com.getcapacitor.annotation.PermissionCallback;
 
-import java.nio.charset.StandardCharsets;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
+import java.util.ArrayList;
 
-/** التقاط PCM محلي فقط. يفصل التسجيل عن تحميل النموذج حتى لا تضيع بداية الجملة. */
+/** خدمة التعرّف الافتراضية للهاتف. لا يبدأ أي عمل صوتي قبل ضغط الميكروفون. */
 @CapacitorPlugin(name = "Voice", permissions = {
     @Permission(alias = "mic", strings = { Manifest.permission.RECORD_AUDIO })
 })
 public class VoicePlugin extends Plugin {
-    private static final int RATE = 16000, FRAME = 320, MAX = 25 * RATE;
-    private static native long loadModel(AssetManager assets);
-    private static native void disposeModel(long handle);
-    private static native void setCancelled(long handle, boolean cancelled);
-    private static native byte[] decode(long handle, short[] pcm, int count, int threads, String hints);
-
     private final Handler main = new Handler(Looper.getMainLooper());
-    private final ExecutorService audio = Executors.newSingleThreadExecutor();
-    private final ExecutorService inference = Executors.newSingleThreadExecutor();
-    private volatile Session active;
-    private volatile boolean destroyed;
     private PluginCall pending;
-    private long model; // إنشاء وتحرير على خيط الاستدلال فقط. الإلغاء متزامن مع التحرير.
-    private final Runnable unload = () -> {
-        if (active == null && !destroyed) inference.execute(this::freeModel);
-    };
-
-    private static class Session {
-        final String id, hints;
-        final boolean hold;
-        volatile boolean stop;
-        Session(PluginCall call) {
-            id = call.getString("id", "");
-            hints = call.getString("hints", "");
-            hold = call.getBoolean("hold", false);
-        }
-    }
-
-    private boolean ready() {
-        if (model != 0) return true;
-        if (destroyed) return false;
-        try {
-            System.loadLibrary("samra_voice");
-            long loaded = loadModel(getContext().getAssets());
-            synchronized (this) { model = loaded; }
-            return loaded != 0;
-        } catch (LinkageError | RuntimeException | OutOfMemoryError e) {
-            return false;
-        }
-    }
-
-    private synchronized void freeModel() {
-        if (model != 0) { disposeModel(model); model = 0; }
-    }
-
-    private void idle() {
-        main.removeCallbacks(unload);
-        if (!destroyed) main.postDelayed(unload, 120000);
-    }
-
-    @PluginMethod
-    public void prepare(PluginCall call) {
-        main.post(() -> {
-            if (!destroyed) {
-                inference.execute(this::ready);
-                idle();
-            }
-            call.resolve();
-        });
-    }
+    private Session active;
+    private boolean destroyed;
+    private String language = "ar-IQ";
 
     @PluginMethod
     public void start(PluginCall call) {
         main.post(() -> {
-            if (destroyed || active != null || pending != null) {
+            if (destroyed || pending != null || active != null) {
                 call.reject("الميكروفون مشغول", "BUSY");
                 return;
             }
@@ -106,122 +50,149 @@ public class VoicePlugin extends Plugin {
         main.post(() -> {
             if (pending != call || destroyed) { call.resolve(); return; }
             pending = null;
-            if (getPermissionState("mic") != PermissionState.GRANTED) {
-                call.reject("فعّل إذن الميكروفون من إعدادات التطبيق", "DENIED");
-            } else begin(call);
+            if (getPermissionState("mic") == PermissionState.GRANTED) begin(call);
+            else call.reject("فعّل إذن الميكروفون من إعدادات التطبيق", "DENIED");
         });
     }
 
     private void begin(PluginCall call) {
-        Session s = new Session(call);
-        active = s;
-        main.removeCallbacks(unload);
-        audio.execute(() -> capture(s));
-        call.resolve();
+        try {
+            if (SpeechRecognizer.isRecognitionAvailable(getContext())) {
+                listen(call.getString("id", ""), language, false);
+                call.resolve();
+                return;
+            }
+        } catch (RuntimeException e) { close(); }
+        call.reject("تعذّر تشغيل خدمة التعرّف على الكلام. تحقّق من إعدادات الصوت في الهاتف.", "UNAVAILABLE");
     }
 
-    private void emit(Session s, String event, String key, Object value) {
-        if (active != s || destroyed) return;
+    private void listen(String id, String lang, boolean retry) {
+        Intent intent = new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH);
+        intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM);
+        intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE, lang);
+        intent.putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true);
+        intent.putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1);
+        intent.putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, getContext().getPackageName());
+        intent.putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 1500);
+        Session s = new Session(id, lang, retry);
+        active = s;
+        s.phone.setRecognitionListener(s);
+        main.postDelayed(s.timeout, 30000);
+        s.phone.startListening(intent);
+    }
+
+    private void close() {
+        Session s = active;
+        active = null;
+        if (s == null) return;
+        main.removeCallbacks(s.timeout);
+        try { s.phone.destroy(); } catch (RuntimeException ignored) { }
+    }
+
+    private void emit(String id, String event, String key, Object value) {
         JSObject data = new JSObject();
-        data.put("id", s.id);
+        data.put("id", id);
         data.put(key, value);
         notifyListeners(event, data);
     }
 
-    private void finish(Session s, String result, String error) {
-        main.post(() -> {
-            if (active != s || destroyed) return;
-            if (error != null) emit(s, "error", "message", error);
-            else emit(s, "final", "text", result);
-            emit(s, "state", "state", "end");
-            active = null;
-            idle();
-        });
+    private static String text(Bundle b) {
+        ArrayList<String> items = b == null ? null : b.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION);
+        return items == null || items.isEmpty() || items.get(0) == null ? "" : items.get(0).trim();
     }
 
-    private AudioRecord recorder() {
-        int min = AudioRecord.getMinBufferSize(RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT);
-        for (int source : new int[]{MediaRecorder.AudioSource.VOICE_RECOGNITION, MediaRecorder.AudioSource.MIC}) {
-            AudioRecord r = null;
-            try {
-                r = new AudioRecord(source, RATE, AudioFormat.CHANNEL_IN_MONO,
-                        AudioFormat.ENCODING_PCM_16BIT, Math.max(min, FRAME * 16));
-                if (r.getState() == AudioRecord.STATE_INITIALIZED) {
-                    r.startRecording();
-                    if (r.getRecordingState() == AudioRecord.RECORDSTATE_RECORDING) return r;
-                }
-            } catch (RuntimeException ignored) { }
-            if (r != null) r.release();
+    // لكل ضغطة مستمع مستقل حتى لا تختلط ردود الضغطتين عند الإلغاء والإعادة.
+    private final class Session implements RecognitionListener {
+        final SpeechRecognizer phone = SpeechRecognizer.createSpeechRecognizer(getContext());
+        final String id, lang;
+        final boolean retry;
+        final Runnable timeout = () -> onError(SpeechRecognizer.ERROR_SPEECH_TIMEOUT);
+        String partial = "";
+        boolean stopping;
+        long lastLevel;
+
+        Session(String id, String lang, boolean retry) {
+            this.id = id;
+            this.lang = lang;
+            this.retry = retry;
         }
-        return null;
-    }
 
-    private void capture(Session s) {
-        if (active != s) return;
-        short[] pcm = new short[MAX];
-        AudioRecord r = null;
-        int n = 0, voiced = 0, last = 0, first = -1, emptyReads = 0;
-        try {
-            r = recorder();
-            if (r == null) throw new IllegalStateException();
-            emit(s, "state", "state", "ready");
-            double floor = 45;
-            while (active == s && !s.stop && n < MAX) {
-                int len = r.read(pcm, n, Math.min(FRAME, MAX - n));
-                if (len < 0 || (len == 0 && ++emptyReads > 50)) throw new IllegalStateException();
-                if (len == 0) continue;
-                emptyReads = 0;
-                double sum = 0;
-                for (int i = n; i < n + len; i++) sum += (double) pcm[i] * pcm[i];
-                double rms = Math.sqrt(sum / len);
-                if (rms > Math.max(85, floor * 2.4)) {
-                    if (first < 0) first = n;
-                    last = n + len;
-                    voiced += len;
-                } else floor = Math.min(230, 0.94 * floor + 0.06 * rms);
-                if ((n / FRAME) % 4 == 0) emit(s, "level", "rms", Math.min(10, rms / 240.0));
-                n += len;
-                if (!s.hold && (last > 0 ? n - last > RATE * 1.5 : n > RATE * 7)) break;
+        @Override public void onReadyForSpeech(Bundle b) {
+            if (active == this && !stopping) emit(id, "state", "state", "ready");
+        }
+        @Override public void onBeginningOfSpeech() {
+            if (active == this && !stopping) emit(id, "state", "state", "speech");
+        }
+        @Override public void onBufferReceived(byte[] buffer) {}
+        @Override public void onEvent(int eventType, Bundle b) {}
+        @Override public void onEndOfSpeech() {
+            if (active != this || stopping) return;
+            stopping = true;
+            emit(id, "state", "state", "processing");
+        }
+        @Override public void onRmsChanged(float rms) {
+            if (active != this || stopping) return;
+            long now = System.currentTimeMillis();
+            if (now - lastLevel < 80) return;
+            lastLevel = now;
+            emit(id, "level", "rms", rms);
+        }
+        @Override public void onPartialResults(Bundle b) {
+            if (active != this) return;
+            String t = text(b);
+            if (t.isEmpty() || t.equals(partial)) return;
+            partial = t;
+            emit(id, "partial", "text", t);
+        }
+
+        void finish(String t) {
+            language = lang;
+            close();
+            emit(id, "final", "text", t);
+            emit(id, "state", "state", "end");
+        }
+
+        @Override public void onResults(Bundle b) {
+            if (active != this) return;
+            String t = text(b);
+            if (t.isEmpty()) onError(SpeechRecognizer.ERROR_NO_MATCH);
+            else finish(t);
+        }
+
+        @Override public void onError(int code) {
+            if (active != this) return;
+            if (!partial.isEmpty() && (code == SpeechRecognizer.ERROR_NO_MATCH || code == SpeechRecognizer.ERROR_SPEECH_TIMEOUT)) {
+                finish(partial);
+                return;
             }
-        } catch (RuntimeException e) {
-            finish(s, null, "تعذّر فتح الميكروفون. تحقق من الإذن وحاول مرة ثانية.");
-            return;
-        } finally {
-            if (r != null) {
-                try { r.stop(); } catch (RuntimeException ignored) { }
-                r.release();
+            close();
+            // بعض خدمات الهاتف لا تدعم رمز العراق. نجرّب بديلًا عربيًا مرة واحدة فقط.
+            if (!retry && !stopping && partial.isEmpty() && (code == 12 || code == 13)) {
+                try {
+                    listen(id, "ar-IQ".equals(lang) ? "ar-SA" : "ar-IQ", true);
+                    return;
+                } catch (RuntimeException e) { close(); }
             }
+            JSObject error = new JSObject();
+            error.put("id", id);
+            error.put("code", code);
+            error.put("message", message(code));
+            notifyListeners("error", error);
+            emit(id, "state", "state", "end");
         }
-        if (active != s) return;
-        if (voiced < RATE / 10 || n < RATE / 4) {
-            finish(s, null, "لم أسمع كلامًا واضحًا. أعد المحاولة.");
-            return;
-        }
-        int offset = Math.max(0, first - RATE / 3);
-        int count = Math.min(n, last + RATE / 3) - offset;
-        if (offset > 0) System.arraycopy(pcm, offset, pcm, 0, count);
-        emit(s, "state", "state", "processing");
-        main.post(() -> {
-            if (active == s && !destroyed) inference.execute(() -> recognize(s, pcm, count));
-        });
     }
 
-    private void recognize(Session s, short[] pcm, int count) {
-        if (active != s) return;
-        if (!ready()) {
-            finish(s, null, "تعذّر فتح حزمة العربية. أغلق التطبيقات الأخرى وحاول مجددًا.");
-            return;
-        }
-        synchronized (this) {
-            if (active != s) return;
-            setCancelled(model, false);
-        }
-        try {
-            byte[] result = decode(model, pcm, count, Runtime.getRuntime().availableProcessors(), s.hints);
-            String text = result == null ? "" : new String(result, StandardCharsets.UTF_8).trim();
-            finish(s, text, text.isEmpty() ? "لم أسمع كلامًا واضحًا. حاول مجددًا." : null);
-        } catch (RuntimeException | LinkageError | OutOfMemoryError e) {
-            finish(s, null, "تعذّر تحليل الصوت. جرّب جملة أقصر.");
+    private static String message(int code) {
+        switch (code) {
+            case SpeechRecognizer.ERROR_NETWORK:
+            case SpeechRecognizer.ERROR_NETWORK_TIMEOUT: return "تحقّق من اتصال الإنترنت لخدمة الصوت في الهاتف";
+            case SpeechRecognizer.ERROR_SPEECH_TIMEOUT:
+            case SpeechRecognizer.ERROR_NO_MATCH: return "لم أسمع كلامًا واضحًا. حاول مجددًا.";
+            case SpeechRecognizer.ERROR_RECOGNIZER_BUSY: return "الميكروفون مشغول، حاول مرة أخرى";
+            case SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS: return "فعّل إذن الميكروفون من إعدادات التطبيق";
+            case 12:
+            case 13: return "العربية غير متاحة في خدمة الصوت في الهاتف";
+            default: return "تعذّر التعرّف على الكلام، حاول مرة أخرى";
         }
     }
 
@@ -229,37 +200,39 @@ public class VoicePlugin extends Plugin {
     public void stop(PluginCall call) {
         main.post(() -> {
             if (pending != null) {
-                JSObject end = new JSObject();
-                end.put("id", pending.getString("id", ""));
-                end.put("state", "end");
+                String id = pending.getString("id", "");
                 pending = null;
-                notifyListeners("state", end);
-            } else if (active != null) active.stop = true;
+                emit(id, "state", "state", "end");
+            } else if (active != null && !active.stopping) {
+                Session s = active;
+                s.onEndOfSpeech();
+                try { s.phone.stopListening(); }
+                catch (RuntimeException e) { s.onError(SpeechRecognizer.ERROR_CLIENT); }
+            }
             call.resolve();
         });
     }
 
-    private synchronized void abort() {
-        pending = null;
-        active = null;
-        if (model != 0) setCancelled(model, true);
-    }
-
     @PluginMethod
     public void cancel(PluginCall call) {
-        main.post(() -> { abort(); idle(); call.resolve(); });
+        main.post(() -> {
+            pending = null;
+            close();
+            call.resolve();
+        });
     }
 
     @Override protected void handleOnPause() {
-        if (active != null) active.stop = true;
+        if (active != null) {
+            String id = active.id;
+            close();
+            emit(id, "state", "state", "end");
+        }
     }
 
     @Override protected void handleOnDestroy() {
         destroyed = true;
-        main.removeCallbacks(unload);
-        abort();
-        audio.shutdown();
-        inference.execute(this::freeModel);
-        inference.shutdown();
+        pending = null;
+        close();
     }
 }

@@ -2,6 +2,7 @@ package com.gasagent.app;
 
 import android.os.Bundle;
 import android.view.View;
+import java.io.File;
 
 import com.getcapacitor.BridgeActivity;
 
@@ -18,6 +19,16 @@ public class MainActivity extends BridgeActivity {
         registerPlugin(PrinterPlugin.class);
         registerPlugin(ContactsPlugin.class);
         super.onCreate(savedInstanceState);
+        // ملفات التثبيت المؤقتة للإصدارين الكبيرين فقط. لا نلمس ملفات المستخدم أو النسخ الاحتياطية.
+        new Thread(() -> {
+            try {
+                File updates = new File(getApplicationContext().getCacheDir(), "update");
+                for (String name : new String[]{"gas-agent-12.apk", "gas-agent-13.apk"}) {
+                    File installer = new File(updates, name);
+                    if (installer.isFile()) installer.delete();
+                }
+            } catch (SecurityException ignored) { }
+        }, "old-installers").start();
         try {
             View wv = getBridge().getWebView();
             wv.setOverScrollMode(View.OVER_SCROLL_NEVER);

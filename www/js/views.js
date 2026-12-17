@@ -483,7 +483,7 @@ function settings(p, ctx) {
     seg('haptics', s.haptics ? 1 : 0, [[1, 'مفعّل'], [0, 'معطّل']], 'bool') + '</div></div></div>' +
 
     `<div class="section">${sectionHead('«سجّل»')}<div class="list">` +
-    moreItem('mic', 'c-green', 'الصوت بلا إنترنت', 'حزمة العربية المدمجة وتجربة الميكروفون', 'data-href="#/voice"') +
+    moreItem('mic', 'c-green', 'الإدخال الصوتي', 'خدمة الهاتف وتجربة الميكروفون', 'data-href="#/voice"') +
     `<div class="set-block"><div class="bl">${icon('bolt')}«دفع 25» تعني</div>` +
     seg('smallNumbersAreThousands', s.smallNumbersAreThousands ? 1 : 0, [[1, '25,000 (آلاف)'], [0, '25 دينار']], 'bool') + '</div>' +
     `<div class="set-block"><div class="bl">${icon('cash')}البيع بلا ذكر الدفع يُسجَّل</div>` +

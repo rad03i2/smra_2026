@@ -160,8 +160,7 @@ function needsWelcome() {
 function render() {
   const r = parseRoute();
   // الحسابات (إصدار 10): بلا جلسة ← الدخول؛ قبل أول سحب ← انتظار التحميل
-  const first = !SY.available() && needsWelcome() && !state('firstVisit').continued;
-  const gate = first || SY.gateRequired() ? 'login' : SY.loading() ? 'cloud-wait' : '';
+  const gate = SY.gateRequired() ? 'login' : SY.loading() ? 'cloud-wait' : '';
   if (gate && r.name !== gate) { location.replace('#/' + gate); return; }
   if (!gate && (r.name === 'login' || r.name === 'cloud-wait')) { stack.length = 0; location.replace('#/'); return; }
   if (!gate && r.name !== 'welcome' && needsWelcome()) {

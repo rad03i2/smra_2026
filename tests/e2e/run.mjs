@@ -33,7 +33,8 @@ function serve() {
       if (p.endsWith('/')) p += 'index.html';
       const f = normalize(join(WWW, p));
       if (!f.startsWith(WWW)) throw new Error('bad path');
-      const body = await readFile(f);
+      // لا تتصل اختبارات الواجهة بمشروع المستخدم. المرحلة الخامسة تستبدل هذا الملف ببيئة الاختبار.
+      const body = p === '/js/config.js' ? "export const SUPABASE_URL = '', SUPABASE_KEY = '';" : await readFile(f);
       res.writeHead(200, { 'content-type': TYPES[extname(f)] || 'application/octet-stream', 'cache-control': 'no-store' });
       res.end(body);
     } catch (e) {
@@ -71,10 +72,7 @@ async function newPage(browser, base, opts) {
   page.on('pageerror', (e) => page.errors.push(e.message));
   await page.goto(base);
   await page.waitForSelector('#view .wrap');
-  await page.waitForSelector('[data-act=local-continue]');
-  assert.equal(await page.isDisabled('[name=password]'), true);
-  await page.click('[data-act=local-continue]');
-  await page.waitForFunction(() => location.hash === '#/welcome' && !document.querySelector('.login-preview'));
+  await page.waitForFunction(() => location.hash === '#/welcome');
   if (doSeed) await seed(page);
   return page;
 }

@@ -943,7 +943,7 @@ html.home-top #top { background-image: var(--hero-h); box-shadow: none; }
 .acc-me .av { width: 52px; height: 52px; border-radius: 26px; background: var(--g-700); background-image: var(--hero); color: #fff; font-size: 1.4rem; font-weight: 800; display: flex; align-items: center; justify-content: center; margin-left: 12px; flex-shrink: 0; }
 .acc-me .am { flex: 1; min-width: 0; }
 .acc-me .am b { display: block; font-size: 1.1rem; }
-.acc-me .am span { display: block; color: var(--ink3); font-size: .84rem; text-align: right; }
+.acc-me .am span { display: block; overflow-wrap: anywhere; word-break: break-word; color: var(--ink3); font-size: .84rem; text-align: right; }
 .role-chip { padding: 4px 12px; border-radius: 14px; font-size: .8rem; font-weight: 800; background: var(--blue-bg); color: var(--blue); }
 .role-chip.mgr { background: var(--green-bg); color: var(--green); }
 .tb-badge.warn { background: #fca5a5; color: #450a0a; }
@@ -1018,5 +1018,4 @@ html.hide-amt .amt { letter-spacing: 2px; }
 .entrance .card { position: relative; margin: 0 8px; padding: 20px; border-radius: 20px; }
 .entrance .login-hero + .card { margin-top: -24px; }
 .entrance .login-hero + .note { margin-top: 10px; }
-.login-preview { border: 0; padding: 0; margin: 0; min-width: 0; }
 .entrance .login-hint { margin-bottom: 14px; }

@@ -1,16 +1,14 @@
 // الحسابات والمزامنة مع Supabase (دوال RPC فقط — انظر supabase/schema.sql). على نمط تطبيق المولدة (taha).
-// - البيانات مصدرها السحابة: كل دخول جديد يمسح الجهاز ثم يسحب. الجهاز يحفظ نسخة للعمل بلا إنترنت فقط،
-//   وكل تعديل يُعلَّم للرفع (store.dirtyItems) ويُرفع تلقائيًا حين يعود الاتصال.
+// - عند أول دخول للمدير من نسخة محلية تُرحّل بيانات الهاتف إلى المساحة الفارغة.
+// - الجلسة المحفوظة تسمح بالعمل دون اتصال، وتبقى التغييرات معلّقة حتى نجاح الرفع.
 // - السحب قبل الرفع دائمًا، ولا رفع قبل اكتمال أول سحب. الأحدث (updatedAt) يفوز لكل سجل.
 // - قناة Realtime (Broadcast) إشارة بلا بيانات بعد كل رفع ليسحب الآخرون فورًا، مع استطلاع احتياطي.
 // - المفتاح المستعمل هو المفتاح العام (publishable) — ليس سرًا؛ الحماية في دوال الخادم وRLS.
 import * as S from './store.js';
 import { SUPABASE_URL, SUPABASE_KEY } from './config.js';
 
-// للاختبار/الإعداد اليدوي: localStorage['gas.sb'] = {"url":"…","key":"…"} حين يكون config.js فارغًا
-const OV = (() => { try { return JSON.parse(localStorage.getItem('gas.sb') || 'null'); } catch (e) { return null; } })();
-const URL0 = SUPABASE_URL || (OV && OV.url) || '';
-const KEY0 = SUPABASE_KEY || (OV && OV.key) || '';
+const URL0 = SUPABASE_URL;
+const KEY0 = SUPABASE_KEY;
 
 export const available = () => !!(URL0 && KEY0);
 export const cfg = () => S.syncState().cfg;
@@ -42,7 +40,6 @@ const MSG = {
   'bad username': 'اسم المستخدم: حروف إنجليزية صغيرة وأرقام (3 إلى 30)',
   'weak password': 'كلمة المرور قصيرة (6 أحرف على الأقل)',
   'manager only': 'هذه العملية للمدير فقط',
-  'already set up': 'الحساب مُعدّ مسبقًا — سجّل الدخول بحساب المدير',
   'cannot delete manager': 'لا يمكن حذف حساب المدير',
   forbidden: 'انتهت الجلسة، سجّل الدخول من جديد',
   'Could not find the function': 'قاعدة البيانات تحتاج تحديثًا: شغّل ملف schema.sql في Supabase',
@@ -62,12 +59,12 @@ function headers(key = KEY0) {
   if (key.indexOf('eyJ') === 0) h.Authorization = 'Bearer ' + key;
   return h;
 }
-async function rpc(fn, body, timeout, url = URL0, key = KEY0) {
+async function rpc(fn, body, timeout) {
   const ctl = typeof AbortController !== 'undefined' ? new AbortController() : null;
   const t = setTimeout(() => { if (ctl) ctl.abort(); }, timeout || 20000);
   try {
-    const r = await fetch(url.replace(/\/$/, '') + '/rest/v1/rpc/' + fn, {
-      method: 'POST', signal: ctl ? ctl.signal : undefined, headers: headers(key), redirect: 'error', body: JSON.stringify(body || {}),
+    const r = await fetch(URL0.replace(/\/$/, '') + '/rest/v1/rpc/' + fn, {
+      method: 'POST', signal: ctl ? ctl.signal : undefined, headers: headers(), redirect: 'error', body: JSON.stringify(body || {}),
     });
     const txt = await r.text();
     if (!r.ok) {
@@ -87,8 +84,11 @@ export function onSessionLost(fn) { onLost = fn; }
 async function expired(e) {
   if (e && (e.message || '').indexOf('forbidden') >= 0 && cfg()) {
     rt.close();
-    await S.setSyncCfg(null);
-    await S.wipeAll();
+    if (S.pendingCount()) await S.pauseSync();
+    else {
+      await S.setSyncCfg(null);
+      await S.wipeAll();
+    }
     team = null;
     set({ state: 'idle', err: '' });
     if (onLost) onLost();
@@ -97,70 +97,58 @@ async function expired(e) {
   return false;
 }
 
-/* ───── الإعداد الأول والدخول والخروج ───── */
-// ربط يدوي من الملف الشخصي، نتحقق من تهيئة مشروع المستخدم قبل حفظ العنوان.
-export async function linkProject(url, key, stillOpen) {
-  if (available() || cfg()) return;
-  url = url.trim().replace(/\/+$/, '');
-  key = key.trim();
-  if (!/^https:\/\/[a-z0-9]{20}\.supabase\.co$/.test(url) || !/^sb_publishable_[A-Za-z0-9_-]{12,}$/.test(key)) {
-    throw new Error('أدخل رابط المشروع ومفتاح النشر العام فقط.');
-  }
-  let setup;
-  try { setup = await rpc('is_setup', {}, 12000, url, key); } catch (e) { throw new Error(friendly(e)); }
-  if (typeof setup !== 'boolean') throw new Error('تحقق من إعداد قاعدة البيانات أولًا.');
-  if (setup && hasLocalData()) throw new Error('هذا المشروع يحوي حسابًا مسبقًا. لم نغيّر بيانات الهاتف. راجع النسخة الاحتياطية قبل نقل البيانات.');
-  if (stillOpen && !stillOpen()) return;
-  localStorage.setItem('gas.sb', JSON.stringify({ url, key, pending: true }));
-  location.reload();
-}
-export function hasLocalData() {
-  return S.getSettings().onboarded || S.TABLES.some((t) => t !== 'cylTypes' && S.allRaw(t).length) || S.allRaw('cylTypes').length > 1;
-}
-export const canCancelLink = () => !!(!SUPABASE_URL && OV && OV.pending && !cfg());
-export function cancelLink() {
-  if (!canCancelLink()) return;
-  localStorage.removeItem('gas.sb');
-  location.replace('#/');
-  location.reload();
-}
-function confirmLink() {
-  if (!OV || !OV.pending || SUPABASE_URL) return;
-  delete OV.pending;
-  localStorage.setItem('gas.sb', JSON.stringify(OV));
+/* ───── تسجيل الدخول إلى مشروع التطبيق ───── */
+function hasLocalData() {
+  const settings = S.getSettings();
+  return settings.onboarded || settings.shopName || settings.cashOpening ||
+    (settings.stockOpening && (settings.stockOpening.full || settings.stockOpening.empty)) ||
+    S.TABLES.some((t) => t !== 'cylTypes' && S.allRaw(t).length) || S.allRaw('cylTypes').length > 1;
 }
 
-export async function isSetup() {
-  try { return !!(await rpc('is_setup', {}, 12000)); } catch (e) { throw new Error(friendly(e)); }
-}
-/** المدير ينشئ المساحة. keepLocal = ما في هذا الجهاز يُرفع (لا يُمسح) */
-export async function setup(o) {
-  let r;
-  try { r = await rpc('setup_workspace', { p_name: o.shop || '', p_username: o.username, p_password: o.password, p_display: o.display }); } catch (e) { throw new Error(friendly(e)); }
-  if (!r || r.error) throw new Error(friendly(new Error((r && r.error) || 'bad credentials')));
-  confirmLink();
-  if (!o.keepLocal) await S.wipeAll();
-  await S.setSyncCfg({ token: r.token, user: r.user });
-  if (o.keepLocal) {
-    await S.markAllDirty();
-    await S.setSyncReady(true); // المساحة جديدة فارغة: ما في الجهاز هو البداية
+async function attachAccount(r) {
+  const cfg = { token: r.token, user: r.user };
+  const previous = S.syncState().resumeUser;
+  if (previous) {
+    if (previous !== r.user.id) throw new Error('توجد تغييرات معلّقة. ادخل بالحساب السابق لمزامنتها أولًا.');
+    await S.setSyncCfg(cfg);
+    return;
   }
-  rt.open();
-  return syncNow({ loud: true });
-}
-/** دخول: يمسح الجهاز ثم يسحب كل شيء من السحابة */
-export async function login(username, password) {
-  if (canCancelLink() && hasLocalData()) throw new Error('توجد بيانات على هذا الهاتف. ألغِ الربط وراجع النسخة الاحتياطية أولًا.');
-  let r;
-  try { r = await rpc('login', { p_username: username, p_password: password }); } catch (e) { throw new Error(friendly(e)); }
-  if (!r || r.error) throw new Error(friendly(new Error((r && r.error) || 'bad credentials')));
-  confirmLink();
+  if (hasLocalData()) {
+    if (r.user.role !== 'manager') throw new Error('توجد بيانات محل على هذا الهاتف. سجّل دخول المدير أولًا لنقلها.');
+    // نرفض دمج دفترين مختلفين تلقائيًا. عند انقطاع الاتصال يبقى الدفتر المحلي كما هو.
+    let page;
+    try {
+      page = await rpc('sync_pull', { p_token: r.token, p_since: '1970-01-01T00:00:00Z' });
+    } catch (e) { throw new Error(friendly(e)); }
+    if (!page || page.n !== 0 || !Array.isArray(page.items) || page.items.length) {
+      throw new Error('توجد بيانات على الهاتف وفي السحابة. حُفظت نسخة الهاتف كما هي لتجنّب تكرار الحركات. راجع النسخة الاحتياطية قبل الدمج.');
+    }
+    await S.importLocalSession(cfg);
+    return;
+  }
+  // جهاز جديد بلا سجلات. أزل نوع القنينة الافتراضي وحده قبل استلام نسخة المحل.
   await S.wipeAll();
-  await S.setSyncCfg({ token: r.token, user: r.user });
+  await S.setSyncCfg(cfg);
+}
+
+export async function login(username, password) {
+  if (connected()) return;
+  const name = (username || '').trim().toLowerCase();
+  if (!name || !password) throw new Error(MSG['bad credentials']);
+  let r;
+  try { r = await rpc('login', { p_username: name, p_password: password }); } catch (e) { throw new Error(friendly(e)); }
+  if (!r || r.error || !r.token || !r.user || !r.user.id || !r.user.active || !['manager','helper'].includes(r.user.role)) {
+    throw new Error(friendly(new Error((r && r.error) || 'bad credentials')));
+  }
+  try { await attachAccount(r); } catch (e) {
+    await rpc('logout', { p_token: r.token }, 4000).catch(() => {});
+    throw e;
+  }
   rt.open();
   return syncNow({ loud: true });
 }
 export async function logout() {
+  if (S.pendingCount()) throw new Error('زامن التغييرات المعلّقة قبل الخروج.');
   try { if (cfg()) await authed('logout', {}); } catch (e) { /* نتجاهل */ }
   rt.close();
   await S.setSyncCfg(null);
@@ -185,10 +173,22 @@ export async function loadTeam() {
   try { team = await authed('users_list', {}); notify(); return team; } catch (e) { if (await expired(e)) throw new Error(MSG.forbidden); throw new Error(friendly(e)); }
 }
 async function teamCall(fn, body) {
+  if (!connected() || !isManager()) throw new Error(MSG['manager only']);
   try { const r = await authed(fn, body); await loadTeam(); return r; } catch (e) { if (await expired(e)) throw new Error(MSG.forbidden); throw new Error(friendly(e)); }
 }
 export const createHelper = (o) => teamCall('user_create', { p_username: o.username, p_password: o.password, p_display: o.display });
-export const updateUser = (id, o) => teamCall('user_update', { p_user: id, p_display: o.display || null, p_password: o.password || null, p_active: o.active == null ? null : o.active });
+export async function updateUser(id, o) {
+  if (!connected() || !isManager()) throw new Error(MSG['manager only']);
+  const ownPassword = user().id === id && !!o.password;
+  if (ownPassword && S.pendingCount()) throw new Error('زامن التغييرات المعلّقة قبل تغيير كلمة المرور.');
+  const args = { p_user: id, p_display: o.display || null, p_password: o.password || null, p_active: o.active == null ? null : o.active };
+  if (!ownPassword) return teamCall('user_update', args);
+  // الخادم ينهي جلسات الحساب فور تغيير كلمته، فلا نطلب قائمة الفريق بالجلسة المنتهية.
+  try { await authed('user_update', args); } catch (e) { await expired(e); throw new Error(friendly(e)); }
+  rt.close();
+  team = null;
+  await S.pauseSync();
+}
 export const deleteUser = (id) => teamCall('user_delete', { p_user: id });
 
 /* ───── السحب والرفع ───── */
@@ -239,7 +239,7 @@ export async function syncNow(opt) {
     beat();
   } catch (e) {
     st.busy = false;
-    if (!(await expired(e))) { skip = 3; set({ state: navigator.onLine === false ? 'offline' : 'err', err: friendly(e) }); }
+    if (!(await expired(e))) { skip = 3; set({ state: typeof navigator !== 'undefined' && navigator.onLine === false ? 'offline' : 'err', err: friendly(e) }); }
     if (opt.loud) throw new Error(friendly(e));
   }
   if (again) { again = false; setTimeout(syncNow, 150); }

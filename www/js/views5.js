@@ -1,4 +1,4 @@
-// شاشات الحسابات والمزامنة (إصدار 10): الدخول/الإعداد الأول (#/login)، التحميل الأول (#/cloud-wait)،
+// شاشات الحسابات والمزامنة (إصدار 10): تسجيل الدخول (#/login)، التحميل الأول (#/cloud-wait)،
 // الحساب والفريق (#/account)، ومؤشر السحابة في الشريط العلوي.
 import { icon, toast, openSheet, confirmBox } from './ui.js';
 import { esc, fmtNum } from './util.js';
@@ -14,7 +14,7 @@ const ago = (sec) => {
   if (sec < 86400) return 'قبل ' + Math.round(sec / 3600) + ' ساعة';
   return 'قبل ' + Math.round(sec / 86400) + ' يوم';
 };
-const roleName = (r) => (r === 'manager' ? 'المدير' : 'مساعد');
+const roleName = (r) => (r === 'manager' ? 'المدير' : 'مشرف');
 
 /* ───── مؤشر السحابة في الشريط العلوي ───── */
 export function cloudBtnInner() {
@@ -63,79 +63,24 @@ function portrait(u) {
 export function profileCard(u) {
   const manager = !u || u.role === 'manager';
   const name = u && u.display ? u.display : ownerName;
-  const action = SY.available() ? 'data-href="#/account"' : 'data-act="sb-link"';
-  return `<button type="button" class="profile-card" ${action}>${portrait(u)}` +
-    `<span class="profile-name"><b>${esc(name)}</b><span>${manager ? 'مدير' : 'مساعد'}</span></span></button>`;
+  return `<button type="button" class="profile-card" data-href="#/account">${portrait(u)}` +
+    `<span class="profile-name"><b>${esc(name)}</b><span>${manager ? 'مدير' : 'مشرف'}</span></span></button>`;
 }
 
-function linkSheet() {
-  if (SY.available()) return;
-  openSheet({
-    title: 'ربط Supabase',
-    body: '<p class="faint">استخدم مشروعك فقط. خذ نسخة احتياطية قبل الربط، وابدأ بهاتف المدير.</p>' +
-      '<div class="field"><label for="sb-url">رابط المشروع</label><input class="input" id="sb-url" type="url" dir="ltr" placeholder="https://….supabase.co" autocomplete="off"></div>' +
-      '<div class="field"><label for="sb-key">مفتاح النشر العام</label><input class="input" id="sb-key" dir="ltr" placeholder="sb_publishable_…" autocomplete="off" spellcheck="false"></div>' +
-      '<p class="faint">لا تُدخل كلمة مرور قاعدة البيانات أو مفتاحًا سريًا.</p><div class="t-red" role="alert" data-link-error></div>',
-    foot: '<button class="btn primary block big" data-link-go>تحقق واربط هذا الجهاز</button>',
-    onOpen(el) {
-      const btn = q(el, '[data-link-go]');
-      btn.addEventListener('click', async () => {
-        btn.disabled = true;
-        q(el, '[data-link-error]').textContent = 'جارٍ التحقق…';
-        try {
-          await SY.linkProject(q(el, '#sb-url').value, q(el, '#sb-key').value, () => el.classList.contains('in'));
-        } catch (e) {
-          btn.disabled = false;
-          q(el, '[data-link-error]').textContent = e.message;
-        }
-      });
-    },
-  });
-}
-
-/* ───── الدخول والإعداد الأول ───── */
+/* ───── الدخول إلى حساب موجود ───── */
 function login(p, ctx) {
-  const st = ctx.state('login', { mode: '', setup: null, checking: false, err: '', busy: false, username: '' });
-  const local = !SY.available();
-  if (!local && st.setup === null && !st.checking) {
-    st.checking = true;
-    SY.isSetup().then((v) => { st.setup = v; }).catch((e) => { st.err = e.message; st.setup = true; })
-      .then(() => { st.checking = false; ctx.schedule(); });
-  }
-  const mode = st.mode || (st.setup === false ? 'setup' : 'login');
-  const hasLocal = SY.hasLocalData();
+  const st = ctx.state('login', { err: '', busy: false, username: '' });
   const hero = `<div class="login-hero"><div class="login-mark">${icon('flame-fill')}</div><h2>وكيل الغاز</h2>` +
-    `<p>${mode === 'setup' ? 'أنشئ حساب المدير لمزامنة بيانات المحل' : 'أهلًا بك، سجّل الدخول إلى حسابك'}</p></div>`;
-  const err = st.err ? `<div class="note bad" style="margin-bottom:12px">${icon('alert')}<span>${esc(st.err)}</span></div>` : '';
-  const userF = `<div class="field"><label>اسم المستخدم</label><input class="input ltr" name="username" value="${esc(st.username)}" autocomplete="username" autocapitalize="none" autocorrect="off" spellcheck="false" placeholder="مثلًا: radwan" dir="ltr"></div>`;
-  const passF = `<div class="field"><label>كلمة المرور</label><div class="pw"><input class="input ltr" name="password" type="password" autocomplete="${mode === 'setup' ? 'new-password' : 'current-password'}" dir="ltr">` +
-    `<button type="button" class="pw-eye" data-act="pw-eye" aria-label="إظهار">${icon('eye')}</button></div></div>`;
-  let body;
-  if (local) {
-    body = `<div class="card"><fieldset class="login-preview" disabled>${userF}${passF}` +
-      '<button type="button" class="btn block big" disabled>تسجيل الدخول</button></fieldset>' +
-      '<p class="faint login-hint">يتفعّل تسجيل الدخول بعد ربط التطبيق بمشروع Supabase.</p>' +
-      '<button type="button" class="btn primary block big" data-act="local-continue">متابعة بدون حساب</button>' +
-      '<button type="button" class="btn ghost block" data-act="sb-link">ربط Supabase</button></div>';
-  } else if (st.setup === null) {
-    body = `<div class="card cloud-wait"><div class="spin"></div><b>جارٍ الاتصال…</b></div>`;
-  } else if (mode === 'setup') {
-    body = `<form data-form="sb-setup" class="card">` +
-      `<div class="field"><label>اسم المحل</label><input class="input" name="shop" value="${esc(store.getSettings().shopName || '')}" placeholder="مثلًا: أبو علي للغاز" autocomplete="off"></div>` +
-      `<div class="field"><label>اسمك (يظهر في السجل)</label><input class="input" name="display" value="${ownerName}" autocomplete="off"></div>` +
-      userF + passF +
-      (hasLocal ? `<label class="chk"><input type="checkbox" name="keepLocal" checked required><span>ارفع البيانات الموجودة في هذا الجهاز للسحابة</span></label>` : '') +
-      `<button class="btn primary big block" type="submit"${st.busy ? ' disabled' : ''}>${icon('cloud-up')}${st.busy ? 'جارٍ الإنشاء…' : 'أنشئ الحساب'}</button>` +
-      '</form>' +
-      (st.setup ? `<button type="button" class="btn ghost block" style="margin-top:10px" data-act="sb-mode" data-m="login">عندي حساب — تسجيل الدخول</button>` : '');
-  } else {
-    body = `<form data-form="sb-login" class="card">${userF}${passF}` +
-      `<button class="btn primary big block" type="submit"${st.busy ? ' disabled' : ''}>${icon('logout')}${st.busy ? 'جارٍ الدخول…' : 'دخول'}</button></form>` +
-      (st.setup === false ? `<button type="button" class="btn ghost block" style="margin-top:10px" data-act="sb-mode" data-m="setup">أول مرة؟ إعداد حساب المدير</button>` :
-        '<p class="faint login-hint">المساعد: اطلب اسم المستخدم وكلمة المرور من المدير.</p>');
-  }
-  if (SY.canCancelLink() && !st.busy) body += '<button type="button" class="btn ghost block" data-act="sb-unlink">إلغاء الربط والعودة</button>';
-  return { tab: 'home', title: mode === 'setup' ? 'الإعداد الأول' : 'تسجيل الدخول', bare: true, tools: '', html: `<div class="welcome login entrance">${hero}${err}${body}</div>` };
+    '<p>أهلًا بك، سجّل الدخول إلى حسابك</p></div>';
+  const err = st.err ? `<div role="alert" class="note bad" style="margin-bottom:12px">${icon('alert')}<span>${esc(st.err)}</span></div>` : '';
+  const body = '<form data-form="sb-login" class="card" method="post">' +
+    '<div class="field"><label for="login-user">اسم المستخدم أو البريد الإلكتروني</label>' +
+    `<input id="login-user" class="input ltr" name="username" value="${esc(st.username)}" autocomplete="username" autocapitalize="none" autocorrect="off" spellcheck="false" enterkeyhint="next" dir="ltr" required></div>` +
+    '<div class="field"><label for="login-password">كلمة المرور</label><div class="pw">' +
+    '<input id="login-password" class="input ltr" name="password" type="password" autocomplete="current-password" enterkeyhint="go" dir="ltr" required>' +
+    `<button type="button" class="pw-eye" data-act="pw-eye" aria-label="إظهار كلمة المرور">${icon('eye')}</button></div></div>` +
+    `<button class="btn primary big block" type="submit"${st.busy ? ' disabled' : ''}>${st.busy ? 'جارٍ الدخول…' : 'تسجيل الدخول'}</button></form>`;
+  return { tab: 'home', title: 'تسجيل الدخول', bare: true, tools: '', html: `<div class="welcome login entrance">${hero}${err}${body}</div>` };
 }
 
 function cloudWait(p, ctx) {
@@ -160,7 +105,7 @@ function account(p, ctx) {
   const u = SY.user() || {};
   const mgr = SY.isManager();
   let html = `<div class="card acc-me"><span class="av">${esc((u.display || '?').charAt(0))}</span>` +
-    `<span class="am"><b>${esc(u.display || '')}</b><span dir="ltr">@${esc(u.username || '')}</span></span><span class="role-chip${mgr ? ' mgr' : ''}">${roleName(u.role)}</span></div>` +
+    `<span class="am"><b>${esc(u.display || '')}</b><span dir="ltr">${esc(u.username || '')}</span></span><span class="role-chip${mgr ? ' mgr' : ''}">${roleName(u.role)}</span></div>` +
     `<div class="list" style="margin-top:12px"><div id="acc-sync">${syncCard()}</div></div>` +
     `<div class="btn-row" style="margin-top:12px"><button class="btn primary big" data-act="sb-sync">${icon('refresh')}زامن الآن</button>` +
     `<button class="btn big" data-act="sb-logout">${icon('logout')}خروج</button></div>` +
@@ -171,12 +116,12 @@ function account(p, ctx) {
       teamLoading = true;
       SY.loadTeam().catch((e) => toast(e.message, { kind: 'err' })).then(() => { teamLoading = false; ctx.schedule(true); });
     }
-    html += `<div class="section"><div class="section-h"><h3>الفريق</h3><button class="link" data-act="sb-team-new">${icon('user-plus', 's')}إضافة مساعد</button></div>` +
+    html += `<div class="section"><div class="section-h"><h3>الفريق</h3><button class="link" data-act="sb-team-new">${icon('user-plus', 's')}إضافة مشرف</button></div>` +
       (team ? `<div class="list">${team.map((x) => `<div class="row tap" data-act="sb-team-edit" data-id="${esc(x.id)}">` +
         portrait(x) +
-        `<span class="rt"><b>${esc(x.display)}${x.active ? '' : ' <small class="t-red">(موقوف)</small>'}</b><span><bdi dir="ltr">@${esc(x.username)}</bdi> · ${roleName(x.role)} · ${esc(ago(x.ago))}</span></span>` +
+        `<span class="rt"><b>${esc(x.display)}${x.active ? '' : ' <small class="t-red">(موقوف)</small>'}</b><span><bdi dir="ltr">${esc(x.username)}</bdi> · ${roleName(x.role)} · ${esc(ago(x.ago))}</span></span>` +
         `${icon('chevron-left', 's faint')}</div>`).join('')}</div>` +
-        (team.length < 2 ? '<p class="faint login-hint">أضف مساعدًا ليسجّل من جهازه وترى كل شيء فورًا عندك.</p>' : '')
+        (team.length < 2 ? '<p class="faint login-hint">أضف مشرفًا ليسجّل من جهازه وترى كل شيء فورًا عندك.</p>' : '')
         : '<div class="card cloud-wait"><div class="spin"></div></div>') + '</div>';
   } else {
     html += '<p class="faint login-hint">الأسعار وإعدادات المحل يغيّرها المدير فقط.</p>';
@@ -188,13 +133,13 @@ function teamSheet(x, ctx) {
   const isNew = !x;
   const body = `<div class="field"><label>الاسم (يظهر في السجل)</label><input class="input" name="display" value="${esc(x ? x.display : '')}" placeholder="مثلًا: علي" autocomplete="off"></div>` +
     (isNew ? `<div class="field"><label>اسم المستخدم (إنجليزي)</label><input class="input ltr" name="username" dir="ltr" autocapitalize="none" autocorrect="off" spellcheck="false" placeholder="ali" autocomplete="off"></div>` : '') +
-    `<div class="field"><label>${isNew ? 'كلمة المرور' : 'كلمة مرور جديدة (اتركها فارغة لعدم التغيير)'}</label><input class="input ltr" name="password" dir="ltr" autocomplete="new-password" placeholder="6 أحرف على الأقل"></div>`;
+    `<div class="field"><label>${isNew ? 'كلمة المرور' : 'كلمة مرور جديدة (اتركها فارغة لعدم التغيير)'}</label><input class="input ltr" name="password" type="password" dir="ltr" autocomplete="new-password" placeholder="6 أحرف على الأقل"></div>`;
   const helper = x && x.role !== 'manager';
   const foot = `<div class="btn-row"><button class="btn primary big" data-save>${icon('check')}${isNew ? 'إضافة' : 'حفظ'}</button>` +
     (helper ? `<button class="btn big" data-active>${icon(x.active ? 'lock' : 'lock-open')}${x.active ? 'إيقاف' : 'تفعيل'}</button>` : '') + '</div>' +
     (helper ? `<button class="btn ghost block danger-t" style="margin-top:8px" data-del>${icon('trash')}حذف الحساب</button>` : '');
   openSheet({
-    title: isNew ? 'مساعد جديد' : x.display, body, foot,
+    title: isNew ? 'مشرف جديد' : x.display, body, foot,
     onOpen(el, sheet) {
       if (isNew) setTimeout(() => q(el, '[name=display]').focus(), 120);
       let busy = false;
@@ -227,18 +172,10 @@ function teamSheet(x, ctx) {
 
 /* ───── الإجراءات والنماذج ───── */
 export const actions5 = {
-  'local-continue'(el, ctx) {
-    if (SY.available()) return;
-    ctx.state('firstVisit').continued = true;
-    location.replace('#/welcome');
-    ctx.schedule();
-  },
-  'sb-link'() { linkSheet(); },
-  'sb-unlink'() { SY.cancelLink(); },
-  'sb-mode'(el, ctx) { const st = ctx.state('login'); st.mode = el.getAttribute('data-m'); st.err = ''; ctx.schedule(); },
   'pw-eye'(el) {
     const inp = el.parentNode.querySelector('input');
     inp.type = inp.type === 'password' ? 'text' : 'password';
+    el.setAttribute('aria-label', inp.type === 'password' ? 'إظهار كلمة المرور' : 'إخفاء كلمة المرور');
     el.innerHTML = icon(inp.type === 'password' ? 'eye' : 'eye-off');
   },
   async 'sb-sync'(el, ctx) {
@@ -246,11 +183,11 @@ export const actions5 = {
     ctx.schedule(true);
   },
   async 'sb-logout'(el, ctx) {
-    const n = store.pendingCount();
+    if (store.pendingCount()) { toast('زامن التغييرات المعلّقة قبل تسجيل الخروج حفاظًا عليها.', { kind: 'err' }); return; }
     const ok = await confirmBox({
       title: 'الخروج من الحساب؟',
-      text: n ? `تنبيه: ${n} تغيير لم يُرفع بعد للسحابة وسيضيع! اتصل بالإنترنت وزامن أولًا.` : 'تُمسح البيانات من هذا الجهاز وتبقى محفوظة في السحابة. ادخل من جديد لتعود.',
-      ok: 'خروج', danger: !!n,
+      text: 'تُمسح النسخة المتزامنة من هذا الجهاز وتبقى محفوظة في السحابة. ادخل من جديد لتعود.',
+      ok: 'خروج',
     });
     if (!ok) return;
     await SY.logout();
@@ -258,8 +195,9 @@ export const actions5 = {
     location.replace('#/login');
     ctx.schedule();
   },
-  'sb-team-new'(el, ctx) { teamSheet(null, ctx); },
+  'sb-team-new'(el, ctx) { if (SY.isManager()) teamSheet(null, ctx); },
   'sb-team-edit'(el, ctx) {
+    if (!SY.isManager()) return;
     const id = el.getAttribute('data-id');
     const x = (SY.teamList() || []).filter((t) => t.id === id)[0];
     if (x) teamSheet(x, ctx);
@@ -273,7 +211,7 @@ async function submitAuth(ctx, fn) {
   ctx.schedule();
   try {
     await fn();
-    st.busy = false; st.setup = true; st.mode = '';
+    st.busy = false; st.username = '';
     sfx.play('success'); haptic('success');
     location.replace('#/');
   } catch (e) {
@@ -289,15 +227,6 @@ export const forms5 = {
     st.username = (data.username || '').trim();
     if (!st.username || !data.password) { st.err = 'اكتب اسم المستخدم وكلمة المرور'; ctx.schedule(); return; }
     return submitAuth(ctx, () => SY.login(st.username, data.password));
-  },
-  'sb-setup'(data, form, ctx) {
-    const st = ctx.state('login');
-    st.username = (data.username || '').trim().toLowerCase();
-    const shop = (data.shop || '').trim();
-    return submitAuth(ctx, async () => {
-      await SY.setup({ shop, display: (data.display || '').trim(), username: st.username, password: data.password || '', keepLocal: SY.hasLocalData() || !!data.keepLocal });
-      if (shop && shop !== store.getSettings().shopName) await store.setSettings({ shopName: shop });
-    });
   },
 };
 

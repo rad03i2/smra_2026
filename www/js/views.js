@@ -401,7 +401,7 @@ function more(p, ctx) {
   const u = SY.user();
   const html = profileCard(u) +
     (SY.available() ? '<div class="list" style="margin-bottom:12px">' +
-      moreItem('cloud', 'c-blue', 'الحساب والمزامنة', u ? u.display + ' · ' + (u.role === 'manager' ? 'المدير' + (SY.teamList() ? ' · الفريق ' + SY.teamList().length : '') : 'مساعد') : '', 'data-href="#/account"') + '</div>' : '') +
+      moreItem('cloud', 'c-blue', 'الحساب والمزامنة', u ? u.display + ' · ' + (u.role === 'manager' ? 'المدير' + (SY.teamList() ? ' · الفريق ' + SY.teamList().length : '') : 'مشرف') : '', 'data-href="#/account"') + '</div>' : '') +
     '<div class="list">' +
     moreItem('tag', 'c-green', 'الأسعار', 'سعر القنينة بالفترات وسعر التعبئة', 'data-href="#/prices"') +
     moreItem('map-pin', 'c-blue', 'المناطق', 'ترتيب المناطق وزبائن كل منطقة', 'data-href="#/regions"') +

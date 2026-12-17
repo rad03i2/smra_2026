@@ -426,7 +426,7 @@ export function sharedSettings() {
   SHARED_KEYS.forEach((k) => { if (settings[k] !== undefined) o[k] = settings[k]; });
   return o;
 }
-export async function setSyncCfg(cfg) { sync.cfg = cfg; await saveSync(); emit({ type: 'sync' }); }
+export async function setSyncCfg(cfg) { sync.cfg = cfg; if (cfg) delete sync.resumeUser; await saveSync(); emit({ type: 'sync' }); }
 export async function setSyncReady(v) { sync.ready = !!v; await saveSync(); if (v) await seed(); version++; emit({ type: 'sync' }); }
 export async function setLastPull(c) { if (c) { sync.lastPull = c; await saveSync(); } }
 export function pendingCount() { return Object.keys(sync.dirty).length; }
@@ -454,12 +454,24 @@ export async function markPushed(items) {
   });
   await saveSync();
 }
-/** الإعداد الأول (المدير ينشئ المساحة من هذا الجهاز): كل ما في الجهاز يُرفع */
-export async function markAllDirty() {
-  TABLES.forEach((t) => { mem[t].forEach((r) => { sync.dirty[t + ':' + r.id] = r.updatedAt || now(); }); });
-  sync.setTs = Math.max(now(), sync.setTs + 1);
-  sync.dirty['settings:main'] = sync.setTs;
+/** حفظ جلسة المدير وطابور رفع نسخة الهاتف القديمة في معاملة واحدة قبل أول مزامنة. */
+export async function importLocalSession(cfg) {
+  const before = sync;
+  const dirty = {};
+  TABLES.forEach((t) => { mem[t].forEach((r) => { dirty[t + ':' + r.id] = r.updatedAt || now(); }); });
+  const setTs = Math.max(now(), sync.setTs + 1);
+  dirty['settings:main'] = setTs;
+  sync = { cfg, lastPull: '', ready: true, dirty, setTs };
+  try { await saveSync(); } catch (e) { sync = before; throw e; }
+  emit({ type: 'sync' });
+}
+
+/** لا نرمي تغييرات معلقة عند انتهاء الجلسة. يمتنع كشفها لحساب آخر. */
+export async function pauseSync() {
+  sync.resumeUser = sync.cfg.user.id;
+  sync.cfg = null;
   await saveSync();
+  emit({ type: 'sync' });
 }
 
 /**

@@ -11,7 +11,10 @@ export async function phase5(h) {
 
   async function device(name) {
     const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: h.DSF || 2, hasTouch: true, isMobile: true, locale: 'ar-IQ' });
-    await ctx.addInitScript((u) => { localStorage.setItem('gas.sb', JSON.stringify({ url: u, key: 'sb_publishable_test' })); }, SB);
+    await ctx.route('**/js/config.js', route => route.fulfill({
+      contentType: 'text/javascript',
+      body: `export const SUPABASE_URL = '${SB}', SUPABASE_KEY = 'sb_publishable_test';`,
+    }));
     await ctx.route(SB + '/**', async (route) => {
       if (!net[name]) return route.abort('internetdisconnected');
       const u = route.request().url().replace(SB + '/rest/v1', REST);
@@ -31,22 +34,25 @@ export async function phase5(h) {
   const cust = (p, n) => ev(p, (nm) => { const { M } = window.__app; const c = M.customers().find((x) => x.name === nm); return c ? M.cstat(c.id).B : null; }, n);
 
   let A, B;
-  await step('P5-1. أول تشغيل بالسحابة ← «الإعداد الأول» ← حساب المدير ← الترحيب', async () => {
+  await step('P5-1. أول تشغيل يعرض الدخول مباشرةً إلى حساب قائم', async () => {
+    const fixture = await fetch(REST.replace(/\/$/, '') + '/rpc/setup_workspace', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ p_name: 'أبو علي للغاز', p_display: 'رضوان', p_username: 'radwan', p_password: 'secret1' }),
+    });
+    assert.equal(fixture.ok, true);
     A = await device('A');
-    await A.waitForFunction(() => location.hash === '#/login');
-    await A.waitForSelector('form[data-form=sb-setup]');
+    await A.waitForSelector('form[data-form=sb-login]');
     assert.equal(await A.isVisible('#tabs'), false);
-    await A.fill('[name=shop]', 'أبو علي للغاز');
-    await A.fill('[name=display]', 'رضوان');
+    assert.equal(await A.locator('[data-act=sb-link], [data-act=local-continue], [data-form=sb-setup]').count(), 0);
+    await shot(A, 'a0-login');
     await A.fill('[name=username]', 'radwan');
     await A.fill('[name=password]', 'secret1');
-    await shot(A, 'a0-setup');
-    await A.click('form[data-form=sb-setup] [type=submit]');
+    await A.click('form[data-form=sb-login] [type=submit]');
     await A.waitForFunction(() => location.hash === '#/welcome', null, { timeout: 15000 });
     // الإعداد السريع ثم حركات
     await ev(A, async () => {
       const { store, M } = window.__app;
-      await store.setSettings({ onboarded: true, stockOpening: { full: 40, empty: 5 }, cashOpening: 50000 });
+      await store.setSettings({ onboarded: true, shopName: 'أبو علي للغاز', stockOpening: { full: 40, empty: 5 }, cashOpening: 50000 });
       await M.savePeriod('prices', { id: store.stampNew({}).id, price: 10000, from: '2026-01-01' }, 'سعر');
       await M.record({ kind: 'sale', full: 3, empty: 2, unitPrice: 10000, amount: 30000, paid: 10000 }, { newCustomer: { name: 'أحمد محمود' } });
       window.__app.ctx.go('#/');

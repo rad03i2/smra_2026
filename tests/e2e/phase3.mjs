@@ -318,11 +318,20 @@ export async function phase3(h) {
     await p.mouse.down();
     await sheetOpen(p);
     await p.waitForFunction(() => window.__srStarted === 1);
+    await p.waitForSelector('#tabs .tab-rec.recording');
+    assert.equal(await p.locator('#tabs .tab').count(), 5);
     await p.waitForFunction(() => document.querySelector('[data-rec-input]').value === 'كريم أخذ قنينة وسدد');
     await shot(p, '82-voice-hold');
     await p.mouse.up();
     await p.waitForFunction(() => !window.__app.V.listening());
     await p.waitForTimeout(500);
+    assert.equal(await p.locator('.sheet').count(), 1);
+    assert.equal(await p.locator('#tabs .recording').count(), 0);
+    const popup = await p.locator('.rec-floating').boundingBox();
+    const dot = await p.locator('#tabs .rec-dot').boundingBox();
+    const center = (popup.y + popup.height / 2) / p.viewportSize().height;
+    assert.ok(center > 0.5 && center < 0.6 && popup.y + popup.height < dot.y, 'النافذة أسفل المنتصف ولا تغطي الأزرار');
+    assert.equal(await p.evaluate(() => window.__app.M.ix().moves.length), n0);
     assert.equal(await p.inputValue('[data-rec-input]'), 'كريم أخذ قنينة وسدد', 'النص بقي بعد الإيقاف');
     assert.match(await p.textContent('.sheet [data-rec-preview]'), /كريم/);
     await p.click('.sheet [data-rec-ok]');
@@ -334,6 +343,7 @@ export async function phase3(h) {
     await sheetOpen(p);
     await p.waitForTimeout(300);
     assert.equal(await p.evaluate(() => window.__srStarted), 1);
+    assert.equal(await p.locator('.rec-floating').count(), 0);
     await p.keyboard.press('Escape');
     // شاشة «الصوت بلا إنترنت» في المتصفح
     await nav(p, '#/voice');

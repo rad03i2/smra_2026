@@ -5,6 +5,7 @@ import * as store from './store.js';
 import * as M from './model.js';
 import { sectionHead, seg } from './views.js';
 import * as V from './voice.js';
+import { createVoiceModel } from './voice-model.js';
 
 const n4 = (t) => `ممتلئ ${fmtNum(t.F)} · قشر ${fmtNum(t.E)} · عند المعامل ${fmtNum(t.AF)} · أمانة ${fmtNum(t.H)}`;
 
@@ -78,43 +79,54 @@ function exportScreen() {
 
 /* ---------------- الصوت بلا إنترنت (#/voice) ---------------- */
 // الحالة تُقرأ من الهاتف مرة عند فتح الشاشة وتُحدَّث مع تقدّم التنزيل
-export const VS = { st: null, busy: false, dl: null, via: '' };
-let dlWired = false;
-export function refreshVoice(ctx) {
-  VS.busy = true;
-  return V.langStatus().then((r) => { VS.st = r; VS.busy = false; if (ctx) ctx.schedule(); });
-}
-export function wireVoiceDl(ctx) {
-  if (dlWired) return;
-  dlWired = true;
-  V.onDownload((e) => {
-    VS.dl = e;
-    if (e.state === 'done') refreshVoice(ctx);
-    ctx.schedule();
-  });
+let model;
+export function voiceModel(ctx) {
+  if (!model) {
+    model = createVoiceModel(V, () => ctx.schedule());
+    const sync = () => model.show(location.hash === '#/voice' && !document.hidden);
+    document.addEventListener('visibilitychange', sync);
+    window.addEventListener('hashchange', sync);
+    window.addEventListener('focus', () => {
+      if (location.hash === '#/voice' && !document.hidden) model.refresh();
+    });
+    sync();
+  }
+  return model;
 }
 function voiceScreen(p, ctx) {
-  if (!VS.st && !VS.busy) refreshVoice(ctx);
-  wireVoiceDl(ctx);
-  const st = VS.st || { state: VS.busy ? 'checking' : 'unknown' };
-  const dl = VS.dl;
+  const vs = voiceModel(ctx).state;
+  const st = vs.info || { state: 'checking' };
+  const dl = vs.download;
   const card = (cls, ic, title, sub, extra) =>
     `<div class="card"><div class="row" style="padding:0"><span class="ri ${cls}">${icon(ic)}</span><span class="rt"><b>${title}</b><span>${sub}</span></span></div>${extra || ''}</div>`;
-  const bar = dl && dl.state === 'progress'
-    ? `<div class="pbar upd-bar"><i style="width:${Math.max(3, dl.progress || 0)}%"></i></div><p class="faint" style="font-size:.82rem;margin-top:6px">جارٍ التنزيل ${dl.progress || 0}%</p>` : '';
-  const dlBtn = `<button class="btn primary block big" style="margin-top:12px" data-act="voice-dl">${icon('download')}نزّل العربية</button>`;
-  const setBtn = `<button class="btn block" style="margin-top:12px" data-act="voice-dl">${icon('settings')}افتح إعدادات الإدخال الصوتي</button>`;
-  const steps = '<ol class="upd-steps" style="margin-top:10px"><li>Google ← الكلام (أو «الإدخال الصوتي»)</li><li>التعرف على الكلام بلا اتصال / اللغات</li><li>اختر «العربية» ونزّلها</li></ol>';
+  const dlBtn = `<button class="btn primary block big" style="margin-top:12px" data-act="voice-dl">${icon('download')}${dl ? 'إعادة المحاولة' : 'نزّل العربية'}</button>`;
+  const setBtn = `<button class="btn block" style="margin-top:12px" data-act="voice-settings">${icon('settings')}افتح إعدادات الإدخال الصوتي</button>`;
+  const steps = '<ol class="upd-steps" style="margin-top:10px"><li>افتح خدمة الإدخال الصوتي في الهاتف</li><li>اختر «التعرّف على الكلام بلا اتصال» أو «اللغات»</li><li>نزّل العربية ثم ارجع إلى التطبيق</li></ol>';
   let main;
   if (st.state === 'web') main = card('c-gray', 'device', 'هذه الميزة في التطبيق على الهاتف', 'في المتصفح يستعمل الصوت خدمة المتصفح');
   else if (st.state === 'checking') main = card('c-blue spin', 'refresh', 'أفحص العربية على هاتفك…', '');
-  else if (st.state === 'installed') main = card('c-green', 'check-circle', 'العربية منزّلة على الهاتف ✓', 'الصوت يعمل بلا إنترنت وأسرع' + (st.lang ? ' · ' + esc(st.lang) : ''));
-  else if (st.state === 'pending' || (dl && (dl.state === 'progress' || dl.state === 'scheduled'))) main = card('c-blue', 'cloud-down', 'جارٍ تنزيل العربية…', dl && dl.state === 'scheduled' ? 'سيُكمل التنزيل حين يتصل الهاتف بالـWi-Fi' : 'اترك الهاتف متصلًا بالإنترنت', bar);
-  else if (st.state === 'downloadable') main = card('c-amber', 'cloud-down', 'العربية متوفرة للتنزيل', 'نزّلها مرة واحدة (بالإنترنت) ثم يعمل الصوت بلا إنترنت وأسرع', dlBtn);
-  else main = card('c-amber', 'info', 'نزّل العربية من إعدادات الهاتف',
-    (st.state === 'online' ? 'هاتفك يتعرف على العربية بالإنترنت فقط من هنا.' : 'لا يعطي هاتفك حالة النموذج مباشرة.') + ' نزّلها من إعدادات الإدخال الصوتي:', steps + setBtn);
-  const err = dl && dl.state === 'error' ? `<p class="faint" style="color:var(--red);margin:8px 6px">تعذّر التنزيل (${esc(String(dl.progress))}). تأكد من الإنترنت أو نزّلها من إعدادات الهاتف.</p>` : '';
-  const html = main + err +
+  else if (st.state === 'installed') main = card('c-green', 'check-circle', 'العربية منزّلة على الهاتف ✓', 'جاهزة للتعرّف على الكلام بلا إنترنت' + (st.lang ? ' · ' + esc(st.lang) : ''));
+  else if (dl && dl.state === 'error') {
+    const why = dl.code === 1 || dl.code === 2 ? 'تحقّق من اتصال الإنترنت ثم أعد المحاولة.' : 'أعد المحاولة أو نزّلها من إعدادات الهاتف.';
+    main = card('c-amber', 'alert', 'تعذّر تنزيل العربية', why, dlBtn + setBtn);
+  } else if (dl && dl.slow) {
+    main = card('c-amber', 'info', 'لم يؤكّد الهاتف اكتمال التنزيل بعد', 'تحقّق من اتصال Wi-Fi والمساحة المتاحة. سنواصل الفحص تلقائيًا.', dlBtn + setBtn);
+  } else if (dl) {
+    const pct = dl.progress;
+    const title = pct ? (pct === 100 ? 'جارٍ تثبيت العربية…' : 'جارٍ تنزيل العربية · ' + pct + '%')
+      : dl.state === 'scheduled' ? 'التنزيل في قائمة الانتظار' : 'بانتظار تأكيد الهاتف…';
+    const hint = pct ? 'اترك الهاتف متصلًا بالإنترنت.' : 'قد يحتاج الهاتف إلى Wi-Fi. سنفحص التثبيت تلقائيًا.';
+    const bar = pct
+      ? `<div class="pbar upd-bar" role="progressbar" aria-label="تنزيل العربية" aria-valuenow="${pct}"><i style="width:${pct}%"></i></div>`
+      : '<div class="pbar upd-bar voice-loading" role="progressbar" aria-label="بانتظار تنزيل العربية"><i></i></div>';
+    main = card('c-blue', 'cloud-down', title, hint, bar + setBtn);
+  } else if (st.state === 'downloadable') {
+    main = card('c-amber', 'cloud-down', 'العربية متوفرة للتنزيل', 'نزّلها مرة واحدة بالإنترنت لتستخدم الصوت بلا اتصال.', dlBtn);
+  } else {
+    main = card('c-amber', 'info', 'نزّل العربية من إعدادات الهاتف',
+      st.state === 'online' ? 'خدمة الصوت الحالية تتعرّف على العربية عبر الإنترنت فقط.' : 'تعذّر فحص العربية مباشرةً على هذا الهاتف.', steps + setBtn);
+  }
+  const html = main +
     `<div class="btn-row" style="margin-top:12px"><button class="btn" data-act="voice-test">${icon('mic')}جرّب الصوت</button>` +
     `<button class="btn" data-act="voice-refresh">${icon('refresh')}إعادة الفحص</button></div>` +
     `<div class="section">${sectionHead('للهجة العراقية')}<div class="card"><ul class="tips">` +

@@ -185,8 +185,6 @@ function queryCard(r) {
 }
 
 const VOICE_TIP = 'gas.voiceTip';
-// الضغط المطوّل على زر «سجّل» السفلي: يفتح الشيت ويستمع فورًا، والإفلات يُنهي (holdCtl.release)
-let holdCtl = null;
 const lsGet = (k) => { try { return localStorage.getItem(k); } catch (e) { return null; } };
 const lsSet = (k, v) => { try { localStorage.setItem(k, v); } catch (e) { /* ممتلئ */ } };
 
@@ -199,9 +197,20 @@ export function recSheet(prefill, opts) {
     '<div class="rec-card" data-rec-preview></div><div data-rec-chips></div>';
   const foot = `<button class="btn primary block big" data-rec-ok disabled>${icon('check')}تأكيد</button>`;
   return openSheet({
-    title: 'سجّل', body, foot, cls: 'rec-sheet',
+    title: 'سجّل', body, foot, cls: opts.hold ? 'rec-sheet rec-floating' : 'rec-sheet',
     onOpen(el, sheet) {
+      if (opts.hold) {
+        sheet.scrim.classList.add('rec-backdrop');
+        document.documentElement.classList.add('rec-open');
+        // قد يوجّه WebView نقرة الإفلات إلى الغطاء الذي ظهر تحت الإصبع.
+        let touchedBackdrop = false;
+        sheet.scrim.addEventListener('pointerdown', () => { touchedBackdrop = opts.hold.released; });
+        sheet.scrim.addEventListener('click', (e) => {
+          if (!touchedBackdrop && e.detail) e.stopImmediatePropagation();
+        }, true);
+      }
       const inp = el.querySelector('[data-rec-input]');
+      inp.value = st.text;
       const card = el.querySelector('[data-rec-preview]');
       const chipsBox = el.querySelector('[data-rec-chips]');
       const ok = el.querySelector('[data-rec-ok]');
@@ -294,6 +303,7 @@ export function recSheet(prefill, opts) {
       };
 
       const confirm = async () => {
+        if (opts.hold && V.listening()) return;
         if (!cur || ok.disabled || cur.missing.length) {
           if (cur && cur.missing.indexOf('price') >= 0) return openDetailed();
           haptic('error'); sfx.play('error');
@@ -334,7 +344,12 @@ export function recSheet(prefill, opts) {
       let heard = false;
       const micUi = (on) => {
         if (!mic) return;
+        if (opts.hold) {
+          opts.hold.button.classList.toggle('recording', on && !opts.hold.released);
+          if (on) ok.disabled = true;
+        }
         mic.classList.toggle('on', on);
+        mic.setAttribute('aria-label', on ? 'إيقاف التسجيل' : 'تكلّم');
         mic.innerHTML = icon(on ? 'stop' : 'mic');
         mic.style.setProperty('--lvl', '0');
         if (on && !inp.value.trim()) {
@@ -343,12 +358,19 @@ export function recSheet(prefill, opts) {
         }
       };
       // ما يُسمع يبقى في الحقل حتى «تأكيد» (النتيجة النهائية الفارغة لا تمسح ما سُمع)
-      const setHeard = (t) => { if (!t) return; heard = true; inp.value = t; st.pick = null; st.option = null; draw(); };
+      const setHeard = (t) => {
+        if (!t || !t.trim()) return;
+        heard = true;
+        inp.value = t;
+        st.pick = null; st.option = null;
+        draw();
+        if (opts.hold) ok.disabled = true;
+      };
       const startVoice = () => {
         heard = false;
         inp.blur();
         micUi(true);
-        haptic('light');
+        haptic(opts.hold ? 'medium' : 'light');
         return V.start({
             onPartial: setHeard,
             onFinal: setHeard,
@@ -395,14 +417,20 @@ export function recSheet(prefill, opts) {
         startVoice();
         if (opts.hold) {
           card.className = 'rec-card listen';
-          card.innerHTML = `<div class="listen-t"><span class="pulse"></span>تكلّم الآن… واترك الزر حين تنتهي</div>`;
-          const ctl = { release() { if (holdCtl === ctl) holdCtl = null; if (V.listening()) V.stop(); } };
-          holdCtl = ctl;
+          card.innerHTML = '<div class="listen-t"><span class="pulse"></span>تكلّم الآن… واترك الزر حين تنتهي</div>';
+          opts.hold.release = () => {
+            if (!V.listening()) return;
+            opts.hold.button.classList.remove('recording');
+            if (!heard) card.textContent = 'جارٍ التعرّف على الكلام…';
+            V.stop();
+          };
         }
       } else V.prepare();
 
-      inp.value = st.text;
-      inp.addEventListener('input', () => { st.pick = null; st.option = null; st.payMode = null; st.facPick = null; draw(); });
+      inp.addEventListener('input', () => {
+        if (opts.hold && V.listening()) { V.cancel(); micUi(false); }
+        st.pick = null; st.option = null; st.payMode = null; st.facPick = null; draw();
+      });
       inp.addEventListener('keydown', (e) => {
         if (e.key === 'Enter') { e.preventDefault(); confirm(); }
         else if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
@@ -443,40 +471,56 @@ export function recSheet(prefill, opts) {
       });
       if (!(opts.voice && V.supported())) { draw(); setTimeout(() => inp.focus(), 60); }
     },
-    onClose() { holdCtl = null; if (V.listening()) V.cancel(); },
+    onClose() {
+      if (opts.hold) {
+        opts.hold.release = null;
+        opts.hold.button.classList.remove('recording');
+        document.documentElement.classList.remove('rec-open');
+      }
+      if (V.listening()) V.cancel();
+    },
   });
 }
 
-/**
- * زر «سجّل» السفلي: نقرة = يفتح الشيت، ضغط مطوّل (300ms) = يفتح الشيت ويبدأ الاستماع فورًا،
- * والإفلات يُنهي الاستماع ويبقى النص ظاهرًا حتى «تأكيد».
- */
+// نتتبّع إصبعًا واحدًا حتى لو تحرّك خارج الدائرة أو ظهرت النافذة فوقه.
 export function bindRecButton() {
-  let timer = 0, held = false, swallowUntil = 0;
-  const isRec = (e) => e.target && e.target.closest && e.target.closest('.tab-rec');
-  document.addEventListener('pointerdown', (e) => {
-    if (!isRec(e) || !V.supported()) return;
-    held = false;
-    clearTimeout(timer);
-    timer = setTimeout(() => {
-      held = true;
-      haptic('medium');
-      sfx.hush();
-      recSheet('', { voice: true, hold: true });
-    }, 300);
-  }, true);
-  const up = (e) => {
-    clearTimeout(timer);
-    if (!held) return;
-    // pointercancel (المتصفح أخذ اللمسة) لا يقطع الكلام: يكمل حتى الصمت
-    if (e.type === 'pointerup' && holdCtl) holdCtl.release();
-    held = false;
-    swallowUntil = Date.now() + 400;
+  const button = document.querySelector('#tabs .tab-rec');
+  let press = null, swallow = false;
+  button.addEventListener('pointerdown', (e) => {
+    if (press || !e.isPrimary || e.button !== 0 || !V.supported()) return;
+    swallow = false;
+    const p = { id: e.pointerId, button, released: false, held: false };
+    press = p;
+    try { button.setPointerCapture(p.id); } catch (err) { /* WebView قديم */ }
+    p.timer = setTimeout(() => {
+      if (press !== p || document.hidden) return;
+      p.held = true;
+      recSheet('', { voice: true, hold: p });
+    }, 260);
+  });
+
+  const release = (e) => {
+    if (!press || (e && e.pointerId !== press.id)) return;
+    const p = press;
+    press = null;
+    clearTimeout(p.timer);
+    if (!p.held) return;
+    p.released = true;
+    swallow = true;
+    sfx.hush();
+    if (p.release) p.release();
   };
-  document.addEventListener('pointerup', up, true);
-  document.addEventListener('pointercancel', up, true);
-  // النقرة التي تلي الضغط المطوّل لا تفتح شيتًا ثانيًا
-  document.addEventListener('click', (e) => {
-    if (Date.now() < swallowUntil && isRec(e)) { swallowUntil = 0; e.stopPropagation(); e.preventDefault(); }
+  document.addEventListener('pointerup', release, true);
+  document.addEventListener('pointercancel', release, true);
+  button.addEventListener('lostpointercapture', release);
+  window.addEventListener('blur', () => release());
+  document.addEventListener('visibilitychange', () => { if (document.hidden) release(); });
+  // النقرة المولدة عند الإفلات لا تفتح نافذة ثانية. اللمسة التالية تبدأ مستقلة.
+  button.addEventListener('click', (e) => {
+    if (swallow && e.detail !== 0) {
+      swallow = false;
+      e.stopPropagation();
+      e.preventDefault();
+    }
   }, true);
 }

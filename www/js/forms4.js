@@ -7,7 +7,7 @@ import * as M from './model.js';
 import { transferSheet } from './dims.js';
 import * as EX from './export.js';
 import * as V from './voice.js';
-import { VS, refreshVoice, wireVoiceDl } from './views4.js';
+import { voiceModel } from './views4.js';
 import { recSheet } from './rec.js';
 
 const q = (el, s) => el.querySelector(s);
@@ -79,18 +79,12 @@ export function typeForm(o) {
 }
 
 export const actions4 = {
-  'voice-dl'(el, ctx) {
-    wireVoiceDl(ctx);
-    const model = VS.st && VS.st.model;
-    V.downloadLang(model).then((r) => {
-      VS.via = r.via;
-      if (r.started) { VS.dl = { state: 'progress', progress: 0 }; toast('بدأ تنزيل العربية', { kind: 'ok' }); }
-      else if (r.via === 'settings') toast('اختر Google ← الكلام ← اللغات بلا اتصال ← العربية', { ms: 8000, icon: 'info' });
-      else toast('هذه الميزة في التطبيق على الهاتف', { icon: 'info' });
-      ctx.schedule();
-    }).catch((e) => toast('تعذّر: ' + (e.message || e), { kind: 'err' }));
+  'voice-dl'(el, ctx) { return voiceModel(ctx).download(); },
+  'voice-refresh'(el, ctx) { return voiceModel(ctx).refresh(); },
+  async 'voice-settings'() {
+    const r = await V.voiceSettings();
+    if (r.via !== 'settings') toast('تعذّر فتح إعدادات الصوت. افتحها من إعدادات الهاتف.', { kind: 'err' });
   },
-  'voice-refresh'(el, ctx) { VS.st = null; refreshVoice(ctx); ctx.schedule(); },
   'voice-test'() { recSheet('', { voice: true }); },
   'type-new'() { typeForm(); },
   'type-edit'(el) { typeForm({ id: el.getAttribute('data-id') }); },

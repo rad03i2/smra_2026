@@ -950,3 +950,41 @@ html.home-top #top { background-image: var(--hero-h); box-shadow: none; }
 .role-chip { padding: 4px 12px; border-radius: 14px; font-size: .8rem; font-weight: 800; background: var(--blue-bg); color: var(--blue); }
 .role-chip.mgr { background: var(--green-bg); color: var(--green); }
 .tb-badge.warn { background: #fca5a5; color: #450a0a; }
+
+/* نافذة «سجّل» عند الضغط المطوّل فقط. يظل شريط التنقّل واضحًا خلف النافذة. */
+html.rec-open #tabs { z-index: 61; pointer-events: none; }
+.scrim.rec-backdrop { background: rgba(4, 20, 14, .30); }
+.sheet.rec-floating {
+  --space-b: calc(var(--tab-h) + var(--safe-b) + 38px);
+  --space-t: calc(10vh + var(--tab-h) + var(--safe-t) + 38px);
+  top: var(--space-t); bottom: var(--space-b); left: 12px; right: calc(var(--rail) + 12px);
+  width: auto; max-width: 540px; height: -webkit-fit-content; height: fit-content;
+  max-height: calc(100vh - var(--space-t) - var(--space-b)); margin: auto; padding-bottom: 0;
+  border-radius: 22px; overflow: hidden; box-shadow: 0 12px 36px rgba(4, 20, 14, .22);
+  opacity: 0; transform: translateY(12px); transition: opacity .16s ease, transform .18s var(--ease);
+}
+.sheet.rec-floating.in { opacity: 1; transform: translateY(0); }
+.sheet.rec-floating.drag { transition: none; }
+.rec-floating .sheet-b { min-height: 0; }
+.rec-floating .rec-in .input { min-width: 0; }
+@media (max-height: 540px) {
+  .sheet.rec-floating { --space-t: calc(var(--safe-t) + 12px); }
+}
+@media (max-height: 440px) {
+  .rec-floating .sheet-h { padding-top: 2px; }
+  .rec-floating .sheet-h .grab { display: none; }
+  .rec-floating .sheet-b, .rec-floating .sheet-f { padding-top: 4px; padding-bottom: 4px; }
+}
+.tab-rec.recording .rec-dot { position: relative; }
+.tab-rec.recording .rec-dot::after {
+  content: ''; position: absolute; top: -6px; right: -6px; bottom: -6px; left: -6px;
+  border-radius: 50%; border: 3px solid var(--g-100);
+  border-top-color: var(--red); border-right-color: var(--red);
+  animation: spin .95s linear infinite;
+}
+.voice-loading > i { width: 35%; animation: voice-scan 1.25s ease-in-out infinite alternate; }
+@keyframes voice-scan { to { transform: translateX(-186%); } }
+@media (prefers-reduced-motion: reduce) {
+  .sheet.rec-floating { transition: none; }
+  .tab-rec.recording .rec-dot::after, .voice-loading > i { animation: none; }
+}

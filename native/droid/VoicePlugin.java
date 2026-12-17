@@ -6,6 +6,8 @@ import android.content.Intent;
 import android.content.SharedPreferences;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
 import android.provider.Settings;
 import android.speech.ModelDownloadListener;
 import android.speech.RecognitionListener;
@@ -39,7 +41,7 @@ import java.util.concurrent.Executor;
  * prepare() يجهّز المعرّف مسبقًا (لا يطلب إذنًا ولا يفتح الميكروفون)
  * start({ lang }) يطلب إذن الميكروفون أول مرة فقط، ثم يستمع فورًا. stop() ينهي ويُرجع النتيجة، cancel() يلغي.
  * langStatus() ← { api, state: installed|pending|downloadable|online|unsupported|unknown, lang, offline }
- * downloadLang() ← { started, via: 'system'|'settings' } + أحداث dl {state: progress|done|error, progress}
+ * downloadLang({ model, onDevice }) ← { started, via: 'system'|'settings' } + أحداث dl {state: waiting|progress|scheduled|done|error, progress, code}
  * الأحداث: partial {text} · final {text, alts[]} · level {rms} · state {state: ready|speech|processing|end} · error {code, message}
  */
 @CapacitorPlugin(name = "Voice", permissions = {
@@ -58,6 +60,11 @@ public class VoicePlugin extends Plugin {
     private long lastLevel = 0;
     private String lastPartial = "";
     private boolean running = false;
+    private boolean stopping;
+    private volatile PluginCall pendingMic;
+    private final Handler main = new Handler(Looper.getMainLooper());
+    private SpeechRecognizer probe, downloader;
+    private final Runnable releaseDownload = this::closeDownload;
 
     private SharedPreferences prefs() { return getContext().getSharedPreferences(PREFS, Context.MODE_PRIVATE); }
     private Executor mainExec() { return getContext().getMainExecutor(); }
@@ -94,6 +101,7 @@ public class VoicePlugin extends Plugin {
     @PluginMethod
     public void start(PluginCall call) {
         if (getPermissionState("mic") != PermissionState.GRANTED) {
+            pendingMic = call;
             requestPermissionForAlias("mic", call, "micPerm");
             return;
         }
@@ -102,6 +110,9 @@ public class VoicePlugin extends Plugin {
 
     @PermissionCallback
     private void micPerm(PluginCall call) {
+        // قد يرفع المستخدم إصبعه أو يغلق النافذة قبل الرد على الإذن.
+        if (pendingMic != call) { call.resolve(); return; }
+        pendingMic = null;
         if (getPermissionState("mic") == PermissionState.GRANTED) begin(call);
         else call.reject("لم يُسمح باستعمال الميكروفون", "DENIED");
     }
@@ -155,7 +166,7 @@ public class VoicePlugin extends Plugin {
             sr = SpeechRecognizer.createSpeechRecognizer(getContext());
             srOnDevice = false;
         }
-        sr.setRecognitionListener(new Listener());
+        sr.setRecognitionListener(new Listener(sr));
     }
 
     private void listen(String l) {
@@ -164,6 +175,7 @@ public class VoicePlugin extends Plugin {
         if (running) {
             try { sr.cancel(); } catch (Exception ignored) { }
         }
+        stopping = false;
         running = true;
         sr.startListening(intentFor(l));
     }
@@ -203,14 +215,18 @@ public class VoicePlugin extends Plugin {
     }
 
     private class Listener implements RecognitionListener {
-        @Override public void onReadyForSpeech(Bundle params) { emitState("ready"); }
-        @Override public void onBeginningOfSpeech() { emitState("speech"); }
+        private final SpeechRecognizer owner;
+        Listener(SpeechRecognizer owner) { this.owner = owner; }
+        private boolean active() { return running && owner == sr; }
+        @Override public void onReadyForSpeech(Bundle params) { if (active()) emitState("ready"); }
+        @Override public void onBeginningOfSpeech() { if (active()) emitState("speech"); }
         @Override public void onBufferReceived(byte[] buffer) { }
-        @Override public void onEndOfSpeech() { emitState("processing"); }
+        @Override public void onEndOfSpeech() { if (active()) emitState("processing"); }
         @Override public void onEvent(int eventType, Bundle params) { }
 
         @Override
         public void onRmsChanged(float rmsdB) {
+            if (!active()) return;
             long t = System.currentTimeMillis();
             if (t - lastLevel < 70) return;
             lastLevel = t;
@@ -221,6 +237,7 @@ public class VoicePlugin extends Plugin {
 
         @Override
         public void onPartialResults(Bundle b) {
+            if (!active()) return;
             String t = first(b);
             if (t.length() == 0) return;
             lastPartial = t;
@@ -231,6 +248,7 @@ public class VoicePlugin extends Plugin {
 
         @Override
         public void onResults(Bundle b) {
+            if (!active()) return;
             running = false;
             String t = first(b);
             // بعض الهواتف ترجع نتيجة نهائية فارغة بعد كلمات جزئية: نُبقي ما سُمع
@@ -243,6 +261,7 @@ public class VoicePlugin extends Plugin {
 
         @Override
         public void onError(int code) {
+            if (!active()) return;
             running = false;
             // لا تطابق/مهلة بعد أن سمعنا كلامًا = نعتبره نتيجة
             if ((code == SpeechRecognizer.ERROR_NO_MATCH || code == SpeechRecognizer.ERROR_SPEECH_TIMEOUT) && lastPartial.length() > 0) {
@@ -251,7 +270,7 @@ public class VoicePlugin extends Plugin {
                 return;
             }
             // 12/13 = اللغة غير مدعومة/غير متوفرة: نجرّب ar-SA مرة (ونُطفئ تفضيل بلا إنترنت إن كان هو السبب)
-            if ((code == 12 || code == 13) && !fellBack) {
+            if ((code == 12 || code == 13) && !fellBack && !stopping) {
                 fellBack = true;
                 if (prefs().getBoolean("offline", false) || srOnDevice) {
                     prefs().edit().putBoolean("offline", false).putBoolean("ondev", false).apply();
@@ -266,7 +285,7 @@ public class VoicePlugin extends Plugin {
                 }
             }
             // المعرّف المعاد استعماله علق (مشغول/خطأ عميل): ننشئ واحدًا جديدًا ونعيد مرة
-            if ((code == SpeechRecognizer.ERROR_RECOGNIZER_BUSY || code == SpeechRecognizer.ERROR_CLIENT || code == 11) && !triedFresh) {
+            if ((code == SpeechRecognizer.ERROR_RECOGNIZER_BUSY || code == SpeechRecognizer.ERROR_CLIENT || code == 11) && !triedFresh && !stopping) {
                 triedFresh = true;
                 try {
                     destroy();
@@ -303,7 +322,13 @@ public class VoicePlugin extends Plugin {
     public void stop(final PluginCall call) {
         getActivity().runOnUiThread(() -> {
             try {
-                if (sr != null && running) sr.stopListening();
+                if (pendingMic != null) {
+                    pendingMic = null;
+                    emitState("end");
+                } else if (sr != null && running && !stopping) {
+                    stopping = true;
+                    sr.stopListening();
+                }
             } catch (Exception ignored) {
             }
             call.resolve();
@@ -313,11 +338,8 @@ public class VoicePlugin extends Plugin {
     @PluginMethod
     public void cancel(final PluginCall call) {
         getActivity().runOnUiThread(() -> {
-            running = false;
-            try {
-                if (sr != null) sr.cancel();
-            } catch (Exception ignored) {
-            }
+            pendingMic = null;
+            destroy();
             call.resolve();
         });
     }
@@ -325,114 +347,193 @@ public class VoicePlugin extends Plugin {
     /* ---------- العربية بلا إنترنت ---------- */
 
     private static String pickArabic(List<String> list) {
-        if (list == null || list.isEmpty()) return null;
-        for (String p : AR_PREF) {
-            for (String s : list) if (s != null && s.equalsIgnoreCase(p)) return s;
+        String best = null;
+        int rank = AR_PREF.length + 1;
+        for (String raw : list) {
+            if (raw == null) continue;
+            String tag = raw.replace('_', '-');
+            if (!tag.equalsIgnoreCase("ar") && !tag.regionMatches(true, 0, "ar-", 0, 3)) continue;
+            int n = 0;
+            while (n < AR_PREF.length && !AR_PREF[n].equalsIgnoreCase(tag)) n++;
+            if (n < rank) { best = tag; rank = n; }
         }
-        for (String s : list) if (s != null && s.toLowerCase().startsWith("ar")) return s;
-        return null;
+        return best;
     }
 
-    /** حالة نموذج العربية على الجهاز (أندرويد 13+ يعطي جوابًا دقيقًا؛ الأقدم = unknown) */
+    private void installed(String model, boolean dev) {
+        prefs().edit().putBoolean("offline", true).putBoolean("ondev", dev).putString("lang", model).apply();
+        closeDownload();
+    }
+
+    private Intent modelIntent(String model) {
+        Intent i = intentFor(model);
+        i.removeExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE);
+        return i;
+    }
+
+    private static void dispose(SpeechRecognizer recognizer) {
+        if (recognizer != null) {
+            try { recognizer.destroy(); } catch (Exception ignored) { }
+        }
+    }
+
     @PluginMethod
     public void langStatus(final PluginCall call) {
-        final JSObject r = new JSObject();
+        JSObject r = new JSObject();
         r.put("api", Build.VERSION.SDK_INT);
         r.put("offline", prefs().getBoolean("offline", false));
         r.put("lang", prefs().getString("lang", "ar-IQ"));
-        if (Build.VERSION.SDK_INT < 33) {
-            r.put("state", "unknown");
-            call.resolve(r);
-            return;
-        }
-        getActivity().runOnUiThread(() -> {
-            final boolean dev = SpeechRecognizer.isOnDeviceRecognitionAvailable(getContext());
-            final SpeechRecognizer probe;
-            try {
-                probe = dev ? SpeechRecognizer.createOnDeviceSpeechRecognizer(getContext()) : SpeechRecognizer.createSpeechRecognizer(getContext());
-            } catch (Exception e) {
-                r.put("state", "unknown");
-                call.resolve(r);
-                return;
-            }
-            probe.checkRecognitionSupport(intentFor("ar-IQ"), mainExec(), new RecognitionSupportCallback() {
-                @Override
-                public void onSupportResult(RecognitionSupport s) {
-                    String inst = pickArabic(s.getInstalledOnDeviceLanguages());
-                    String pend = pickArabic(s.getPendingOnDeviceLanguages());
-                    String sup = pickArabic(s.getSupportedOnDeviceLanguages());
-                    String onl = pickArabic(s.getOnlineLanguages());
-                    String st;
-                    if (inst != null) {
-                        st = "installed";
-                        // منزّلة: نستعمل التعرف على الجهاز (أسرع وبلا إنترنت) بلهجة النموذج المنزّل
-                        prefs().edit().putBoolean("offline", true).putBoolean("ondev", dev).putString("lang", inst).apply();
-                        r.put("lang", inst);
-                    } else if (pend != null) st = "pending";
-                    else if (sup != null) st = "downloadable";
-                    else if (onl != null) st = "online";
-                    else st = "unsupported";
-                    r.put("state", st);
-                    r.put("model", inst != null ? inst : pend != null ? pend : sup);
-                    r.put("onDevice", dev);
-                    r.put("offline", prefs().getBoolean("offline", false));
-                    try { probe.destroy(); } catch (Exception ignored) { }
-                    call.resolve(r);
-                }
-
-                @Override
-                public void onError(int error) {
-                    r.put("state", "unknown");
-                    r.put("error", error);
-                    try { probe.destroy(); } catch (Exception ignored) { }
-                    call.resolve(r);
-                }
-            });
+        r.put("state", "unknown");
+        if (Build.VERSION.SDK_INT < 33) { call.resolve(r); return; }
+        main.post(() -> {
+            boolean dev = false;
+            try { dev = SpeechRecognizer.isOnDeviceRecognitionAvailable(getContext()); }
+            catch (Exception ignored) { }
+            checkModel(call, r, dev);
         });
     }
 
-    /** ينزّل نموذج العربية على الجهاز (أندرويد 13+)، وإلا يفتح إعدادات الإدخال الصوتي */
+    // بعض الأجهزة تعلن عن العربية في خدمة النظام الافتراضية فقط. نستخدم الخدمة نفسها للفحص والتنزيل.
+    private void checkModel(PluginCall call, JSObject r, boolean dev) {
+        if (probe != null) { call.resolve(r); return; }
+        final SpeechRecognizer current;
+        try {
+            current = dev ? SpeechRecognizer.createOnDeviceSpeechRecognizer(getContext())
+                          : SpeechRecognizer.createSpeechRecognizer(getContext());
+        } catch (Exception e) {
+            if (dev) checkModel(call, r, false);
+            else call.resolve(r);
+            return;
+        }
+        probe = current;
+        Runnable fallback = () -> {
+            if (probe != current) return;
+            probe = null;
+            dispose(current);
+            if (dev) checkModel(call, r, false);
+            else call.resolve(r);
+        };
+        main.postDelayed(fallback, 6000);
+        try {
+            String requested = call.getString("model", prefs().getString("lang", "ar-IQ"));
+            current.checkRecognitionSupport(modelIntent(requested), mainExec(), new RecognitionSupportCallback() {
+                @Override public void onSupportResult(RecognitionSupport s) {
+                    if (probe != current) return;
+                    main.removeCallbacks(fallback);
+                    String inst = pickArabic(s.getInstalledOnDeviceLanguages());
+                    String pend = pickArabic(s.getPendingOnDeviceLanguages());
+                    String sup = pickArabic(s.getSupportedOnDeviceLanguages());
+                    String model = inst != null ? inst : pend != null ? pend : sup;
+                    if (model == null && dev) { fallback.run(); return; }
+                    probe = null;
+                    dispose(current);
+                    if (inst != null) {
+                        installed(inst, dev);
+                        r.put("lang", inst);
+                    }
+                    String state = inst != null ? "installed" : pend != null ? "pending" : sup != null ? "downloadable"
+                        : pickArabic(s.getOnlineLanguages()) != null ? "online" : "unsupported";
+                    r.put("state", state);
+                    r.put("model", model);
+                    r.put("onDevice", dev);
+                    r.put("offline", prefs().getBoolean("offline", false));
+                    call.resolve(r);
+                }
+
+                @Override public void onError(int error) {
+                    if (probe != current) return;
+                    main.removeCallbacks(fallback);
+                    fallback.run();
+                }
+            });
+        } catch (Exception e) {
+            main.removeCallbacks(fallback);
+            fallback.run();
+        }
+    }
+
+    private void closeDownload() {
+        main.removeCallbacks(releaseDownload);
+        SpeechRecognizer old = downloader;
+        downloader = null;
+        dispose(old);
+    }
+
+    // ننهي مراقبة الخدمة فقط عند غياب الأحداث. قد يستمر تنزيل النظام في الخلفية.
+    private void watchDownload() {
+        main.removeCallbacks(releaseDownload);
+        main.postDelayed(releaseDownload, 90000);
+    }
+
+    /** أندرويد 13 لا يرسل أحداث تقدّم. نحتفظ بالمعرّف ويتابع JS الفحص حتى يثبت النموذج. */
     @PluginMethod
     public void downloadLang(final PluginCall call) {
         final String want = call.getString("model", "ar-IQ");
-        if (Build.VERSION.SDK_INT >= 33 && SpeechRecognizer.isOnDeviceRecognitionAvailable(getContext())) {
-            getActivity().runOnUiThread(() -> {
-                try {
-                    final SpeechRecognizer d = SpeechRecognizer.createOnDeviceSpeechRecognizer(getContext());
-                    Intent i = intentFor(want);
-                    i.removeExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE);
-                    if (Build.VERSION.SDK_INT >= 34) {
-                        d.triggerModelDownload(i, mainExec(), new ModelDownloadListener() {
-                            @Override public void onProgress(int completedPercent) { dl("progress", completedPercent); }
-                            @Override public void onSuccess() {
-                                prefs().edit().putBoolean("offline", true).putBoolean("ondev", true).putString("lang", want).apply();
-                                dl("done", 100);
-                                try { d.destroy(); } catch (Exception ignored) { }
+        final boolean dev = call.getBoolean("onDevice", true);
+        main.post(() -> {
+            if (Build.VERSION.SDK_INT < 33) { openSettings(call); return; }
+            closeDownload();
+            try {
+                final SpeechRecognizer d = dev ? SpeechRecognizer.createOnDeviceSpeechRecognizer(getContext())
+                                               : SpeechRecognizer.createSpeechRecognizer(getContext());
+                downloader = d;
+                Intent i = modelIntent(want);
+                watchDownload();
+                if (Build.VERSION.SDK_INT >= 34) {
+                    d.triggerModelDownload(i, mainExec(), new ModelDownloadListener() {
+                        @Override public void onProgress(int percent) {
+                            if (d != downloader) return;
+                            watchDownload();
+                            dl("progress", percent);
+                        }
+                        @Override public void onSuccess() {
+                            if (d != downloader) return;
+                            installed(want, dev);
+                            dl("done", 100);
+                        }
+                        @Override public void onScheduled() {
+                            if (d != downloader) return;
+                            closeDownload();
+                            dl("scheduled", 0);
+                        }
+                        @Override public void onError(int error) {
+                            if (d != downloader) return;
+                            // قد تدعم الخدمة التنزيل وحده دون مستمع للأحداث.
+                            if (error == SpeechRecognizer.ERROR_CANNOT_LISTEN_TO_DOWNLOAD_EVENTS) {
+                                try {
+                                    d.triggerModelDownload(i);
+                                    dl("waiting", 0);
+                                    return;
+                                } catch (Exception ignored) { }
                             }
-                            @Override public void onScheduled() { dl("scheduled", 0); }
-                            @Override public void onError(int error) { dl("error", error); try { d.destroy(); } catch (Exception ignored) { } }
-                        });
-                    } else {
-                        d.triggerModelDownload(i);
-                    }
-                    JSObject r = new JSObject();
-                    r.put("started", true);
-                    r.put("via", "system");
-                    call.resolve(r);
-                } catch (Exception e) {
-                    openSettings(call);
+                            closeDownload();
+                            dl("error", error);
+                        }
+                    });
+                } else {
+                    d.triggerModelDownload(i);
                 }
-            });
-            return;
-        }
-        openSettings(call);
+                JSObject r = new JSObject();
+                r.put("started", true);
+                r.put("via", "system");
+                call.resolve(r);
+            } catch (Exception e) {
+                closeDownload();
+                openSettings(call);
+            }
+        });
     }
 
     private void dl(String state, int p) {
         JSObject o = new JSObject();
         o.put("state", state);
-        o.put("progress", p);
+        o.put("error".equals(state) ? "code" : "progress", p);
         notifyListeners("dl", o);
+    }
+
+    @PluginMethod
+    public void voiceSettings(PluginCall call) {
+        main.post(() -> openSettings(call));
     }
 
     private void openSettings(PluginCall call) {
@@ -458,6 +559,11 @@ public class VoicePlugin extends Plugin {
 
     @Override
     protected void handleOnDestroy() {
+        main.removeCallbacksAndMessages(null);
+        pendingMic = null;
+        dispose(probe);
+        probe = null;
+        closeDownload();
         destroy();
     }
 }

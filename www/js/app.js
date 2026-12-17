@@ -139,7 +139,7 @@ function topbar(v, r) {
   const backBtn = v.back || ROOTS.indexOf(r.name) < 0
     ? `<button class="tb-btn" data-act="nav-back" aria-label="رجوع">${icon('arrow-right')}</button>` : '';
   const tools = v.tools != null ? v.tools : v.back || v.bare ? '' :
-    (r.name === 'home' ? `<button class="tb-btn" data-act="hide-amt" aria-label="إخفاء المبالغ">${icon(store.getSettings().hideAmounts ? 'eye-off' : 'eye')}</button>` : '') +
+    (r.name === 'home' ? `<button class="tb-btn" data-act="hide-amt" aria-label="${store.getSettings().hideAmounts ? 'إظهار المبالغ' : 'إخفاء المبالغ'}">${icon(store.getSettings().hideAmounts ? 'eye-off' : 'eye')}</button>` : '') +
     cloudBtn() + `<button class="tb-btn" data-act="search" aria-label="بحث شامل">${icon('search')}</button>` +
     bellBtn();
   $('top').innerHTML = `<div class="topbar">${v.bare ? '<span style="width:8px"></span>' : backBtn}<div class="title">${esc(v.title || '')}</div>${tools}</div>`;
@@ -160,7 +160,8 @@ function needsWelcome() {
 function render() {
   const r = parseRoute();
   // الحسابات (إصدار 10): بلا جلسة ← الدخول؛ قبل أول سحب ← انتظار التحميل
-  const gate = SY.gateRequired() ? 'login' : SY.loading() ? 'cloud-wait' : '';
+  const first = !SY.available() && needsWelcome() && !state('firstVisit').continued;
+  const gate = first || SY.gateRequired() ? 'login' : SY.loading() ? 'cloud-wait' : '';
   if (gate && r.name !== gate) { location.replace('#/' + gate); return; }
   if (!gate && (r.name === 'login' || r.name === 'cloud-wait')) { stack.length = 0; location.replace('#/'); return; }
   if (!gate && r.name !== 'welcome' && needsWelcome()) {

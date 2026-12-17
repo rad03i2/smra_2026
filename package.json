@@ -5,6 +5,7 @@
   "description": "وكيل الغاز — تطبيق أندرويد لمتجول بيع قناني الغاز (Capacitor + HTML/CSS/JS بلا bundler)",
   "type": "module",
   "scripts": {
+    "capacitor:sync:after": "bash scripts/build-offline-voice.sh",
     "serve": "cd www && python3 -m http.server 8765",
     "test": "node --test tests/*.test.mjs",
     "e2e": "node tests/e2e/run.mjs",

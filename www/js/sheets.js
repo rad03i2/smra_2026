@@ -103,48 +103,61 @@ function pickerInner(st, opts) {
     return `<div class="pick-sel">${avatar(name, '')}<span class="pt"><b>${esc(name)}</b><span>${sub}</span></span>` +
       `<button type="button" class="btn ghost" data-pick-clear>تغيير</button></div>`;
   }
-  const rec = M.recentCustomers(5);
-  const chips = rec.map((c) => `<button type="button" class="chip" data-pick-id="${c.id}">${esc(c.name)}</button>`).join('') +
-    (opts.allowWalkIn ? `<button type="button" class="chip" data-pick-walkin>${icon('user', 's')}${M.WALKIN_NAME}</button>` : '');
-  return `<input class="input" data-pick-q placeholder="ابحث بالاسم أو الهاتف…" autocomplete="off" value="${esc(st.q || '')}">` +
-    (chips ? `<div class="chips" style="margin-top:8px">${chips}</div>` : '') +
-    `<div class="pick-res" data-pick-res>${pickResults(st.q || '', opts)}</div>`;
+  return `<button type="button" class="input pick-open" data-pick-open aria-haspopup="dialog">${icon('users')}<span>اختر زبونًا</span>${icon('chevron-left', 's')}</button>`;
 }
-function pickResults(qs, opts) {
-  if (!qs.trim()) return '';
-  const res = M.searchCustomers(qs).slice(0, 8);
-  const st = M.ix().cust;
-  let h = res.map((c) => `<button type="button" class="pick-row" data-pick-id="${c.id}">${avatar(c.name, st[c.id] && st[c.id].status)}` +
-    `<span class="pt"><b>${esc(c.name)}</b><span>${balanceText(st[c.id] ? st[c.id].B : 0)}</span></span></button>`).join('');
-  if (opts.allowNew !== false && !res.some((c) => c.name.trim() === qs.trim())) {
-    h += `<button type="button" class="pick-row new" data-pick-new>${icon('user-plus')}<span class="pt"><b>زبون جديد: ${esc(qs.trim())}</b><span>يُضاف عند التسجيل</span></span></button>`;
+
+function pickResults(query, opts, limit) {
+  const term = query.trim();
+  const list = M.searchCustomers(term);
+  const stats = M.ix().cust;
+  let h = !term && opts.allowWalkIn
+    ? `<button type="button" class="pick-row new" data-pick-walkin>${icon('user')}<span class="pt"><b>${M.WALKIN_NAME}</b><span>بيع نقدي</span></span></button>` : '';
+  h += list.slice(0, limit).map((c) => {
+    const stat = stats[c.id] || {};
+    return `<button type="button" class="pick-row" data-pick-id="${esc(c.id)}">${avatar(c.name, stat.status)}` +
+      `<span class="pt"><b>${esc(c.name)}</b><span>${c.phone ? '<bdi dir="ltr">' + esc(c.phone) + '</bdi> · ' : ''}${balanceText(stat.B || 0)}</span></span></button>`;
+  }).join('');
+  if (list.length > limit) h += '<button type="button" class="btn block" data-pick-more>عرض المزيد</button>';
+  if (opts.allowNew !== false && term && !list.some((c) => c.name.trim() === term)) {
+    h += `<button type="button" class="pick-row new" data-pick-new>${icon('user-plus')}<span class="pt"><b>زبون جديد: ${esc(term)}</b><span>يُضاف عند التسجيل</span></span></button>`;
   }
-  return h || '<p class="faint" style="padding:8px 4px">لا نتائج</p>';
+  return h || `<p class="faint login-hint">${term ? 'لا نتائج' : 'لا يوجد زبائن بعد. اكتب اسمًا لإضافة زبون.'}</p>`;
 }
+
 function bindPicker(el, st, opts, onChange) {
   const box = q(el, '[data-picker]');
   const draw = () => { box.innerHTML = pickerInner(st, opts); };
   draw();
   box.addEventListener('click', (e) => {
-    const t = e.target.closest('[data-pick-id],[data-pick-new],[data-pick-walkin],[data-pick-clear]');
-    if (!t) return;
-    if (t.hasAttribute('data-pick-clear')) {
-      st.customerId = null; st.newName = ''; st.walkIn = false; st.q = '';
-      draw(); onChange();
-      const inp = q(box, '[data-pick-q]');
-      if (inp) inp.focus();
-      return;
-    }
-    if (t.hasAttribute('data-pick-id')) { st.customerId = t.getAttribute('data-pick-id'); st.newName = ''; st.walkIn = false; }
-    else if (t.hasAttribute('data-pick-new')) { st.newName = (st.q || '').trim(); st.customerId = null; st.walkIn = false; }
-    else if (t.hasAttribute('data-pick-walkin')) { st.walkIn = true; st.customerId = null; st.newName = ''; }
-    haptic('light');
-    draw(); onChange();
-  });
-  box.addEventListener('input', (e) => {
-    if (!e.target.hasAttribute('data-pick-q')) return;
-    st.q = e.target.value;
-    q(box, '[data-pick-res]').innerHTML = pickResults(st.q, opts);
+    if (!e.target.closest('[data-pick-open],[data-pick-clear]')) return;
+    openSheet({
+      title: 'اختيار الزبون', cls: 'customer-picker',
+      body: '<div class="pick-search"><input class="input" type="search" data-pick-q aria-label="ابحث بالاسم أو الهاتف" placeholder="ابحث بالاسم أو الهاتف…" autocomplete="off"></div><div class="pick-res" data-pick-res></div>',
+      onOpen(panel, sheet) {
+        const input = q(panel, '[data-pick-q]');
+        const results = q(panel, '[data-pick-res]');
+        let limit = 60;
+        const refresh = () => { results.innerHTML = pickResults(input.value, opts, limit); };
+        refresh();
+        input.addEventListener('input', () => {
+          limit = 60;
+          q(panel, '.sheet-b').scrollTop = 0;
+          refresh();
+        });
+        results.addEventListener('click', (ev) => {
+          const t = ev.target.closest('[data-pick-id],[data-pick-new],[data-pick-walkin],[data-pick-more]');
+          if (!t) return;
+          if (t.hasAttribute('data-pick-more')) { limit += 60; refresh(); return; }
+          st.customerId = t.getAttribute('data-pick-id');
+          st.newName = t.hasAttribute('data-pick-new') ? input.value.trim() : '';
+          st.walkIn = t.hasAttribute('data-pick-walkin');
+          sheet.close('selected');
+          haptic('light');
+          draw();
+          onChange();
+        });
+      },
+    });
   });
   return draw;
 }

@@ -1,105 +1,55 @@
-// خدمة أندرويد قد لا ترسل أي حدث أو قد تنهي التنزيل قبل رجوع الاستدعاء.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { createVoiceModel } from '../www/js/voice-model.js';
+import { voiceHints, cleanTranscript } from '../www/js/voice-model.js';
+import { parse } from '../www/js/parser.js';
 
-const available = { state: 'downloadable', model: 'ar-IQ', onDevice: false };
-const flush = () => new Promise((resolve) => setImmediate(resolve));
+const customers = [{ id: 'r', name: 'رضوان عبد الهادي' }];
 
-async function setup(t, initial = available) {
-  t.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
-  const calls = [];
-  const voice = {
-    result: initial,
-    checks: 0,
-    async langStatus() { this.checks++; return this.result; },
-    onDownload(fn) { this.emit = fn; },
-    async downloadLang(...args) { calls.push(args); return { started: true }; },
+test('أمر الدين باللهجة العراقية مع آلاف ومبالغ مكتوبة واسم مركب', () => {
+  for (const phrase of ['سجل 3000 على رضوان عبد الهادي', 'سجّل ثلاث تلاف على رضوان عبدالهادي.',
+    'سجّل ٣٬٠٠٠ على رضوان عبد الهادي', 'سجّل ثلاثة آلاف على رضوان عبد الهادي']) {
+    const r = parse(cleanTranscript(phrase), { customers });
+    assert.deepEqual([r.intent, r.amount, r.customer.id], ['debt', 3000, 'r'], phrase);
+  }
+});
+
+test('قناني وقشر بالحرف العراقي', () => {
+  const r = parse(cleanTranscript('رضوان أخذ ثلاث گناني!'), { customers });
+  assert.deepEqual([r.intent, r.qty, r.customer.id], ['sale', 3, 'r']);
+  const e = parse(cleanTranscript('رضوان رجّع گشرتين'), { customers });
+  assert.equal(e.intent, 'empty_return');
+  assert.equal(e.customer.id, 'r');
+});
+
+test('تلميحات التعرف لا تضم هواتف أو أرقام أو أكثر من خمسة أسماء', () => {
+  const ids = Array.from({ length: 7 }, () => ({ name: 'علي 123 ٤٥٦', phone: '07000000' }));
+  assert.equal(voiceHints(ids), 'علي، علي، علي، علي، علي');
+});
+
+test('التحليل المحلي يحتفظ بجلسة واحدة ويتجاهل ردود تسجيل ملغى', async () => {
+  const f = {}, requests = [], out = [];
+  const Voice = {
+    addListener(k, cb) { f[k] = cb; },
+    async start(opts) { requests.push(opts); },
+    async stop() {}, async cancel() {}, async prepare() {},
   };
-  const ui = createVoiceModel(voice, () => {});
-  ui.show(true);
-  await flush();
-  return { ui, voice, calls, state: ui.state };
-}
-
-test('بلا نسب تقدّم: طلب واحد على الخدمة الصحيحة وفحص حتى التثبيت', async (t) => {
-  const { ui, voice, calls, state } = await setup(t);
-  await Promise.all([ui.download(), ui.download()]);
-  assert.deepEqual(calls, [['ar-IQ', false]]);
-  voice.emit({ state: 'progress', progress: 0 });
-  assert.equal(state.download.state, 'waiting');
-  assert.equal(state.download.progress, undefined);
-  voice.result = { state: 'installed', lang: 'ar-IQ' };
-  t.mock.timers.tick(3000);
-  await flush();
-  assert.equal(state.info.state, 'installed');
-  assert.equal(state.download, null);
-  t.mock.timers.tick(30000);
-  assert.equal(voice.checks, 2);
-});
-
-test('تقدّم فوري قبل ردّ أندرويد لا يُستبدل بصفر ولا يرجع للخلف', async (t) => {
-  const { ui, voice, state } = await setup(t);
-  voice.downloadLang = async () => {
-    voice.emit({ state: 'progress', progress: 46 });
-    return { started: true };
-  };
-  await ui.download();
-  voice.emit({ state: 'progress', progress: 12 });
-  assert.equal(state.download.progress, 46);
-  voice.emit({ state: 'progress', progress: 100 });
-  assert.notEqual(state.info.state, 'installed');
-  voice.emit({ state: 'done' });
-  assert.equal(state.info.lang, 'ar-IQ');
-  assert.equal(state.info.offline, true);
-});
-
-test('نجاح سريع لا يطغى عليه فحص متأخّر', async (t) => {
-  const { ui, voice, state } = await setup(t);
-  await ui.download();
-  const before = ui.refresh();
-  voice.emit({ state: 'done' });
-  await before;
-  assert.equal(state.info.state, 'installed');
-  assert.equal(state.download, null);
-});
-
-test('التنزيل المجدول: إيقاف الفحص عند المغادرة واستئنافه عند العودة', async (t) => {
-  const { ui, voice, state } = await setup(t, { state: 'pending', model: 'ar-SA', onDevice: true });
-  assert.equal(state.download.state, 'scheduled');
-  ui.show(false);
-  t.mock.timers.tick(90000);
-  assert.equal(voice.checks, 1);
-  voice.result = { state: 'installed', lang: 'ar-SA' };
-  ui.show(true);
-  await flush();
-  assert.equal(state.info.state, 'installed');
-  assert.equal(state.download, null);
-});
-
-test('توقّف التقدّم والخطأ يسمحان بإعادة المحاولة، وإعادة الفحص تزيل الخطأ بعد التثبيت', async (t) => {
-  const { ui, voice, calls, state } = await setup(t);
-  await ui.download();
-  voice.emit({ state: 'scheduled' });
-  t.mock.timers.tick(45000);
-  await flush();
-  assert.equal(state.download.slow, true);
-  await ui.download();
-  voice.emit({ state: 'error', code: 2 });
-  assert.equal(state.download.code, 2);
-  await ui.download();
-  assert.equal(calls.length, 3);
-  assert.equal(state.download.state, 'waiting');
-  voice.result = { state: 'installed', lang: 'ar-IQ' };
-  await ui.refresh();
-  assert.equal(state.download, null);
-});
-
-test('فتح الإعدادات بدل بدء التنزيل لا يترك مؤشر انتظار', async (t) => {
-  const { ui, voice, state } = await setup(t);
-  voice.downloadLang = async () => ({ started: false, via: 'settings' });
-  await ui.download();
-  assert.equal(state.download, null);
-  t.mock.timers.tick(30000);
-  assert.equal(voice.checks, 1);
+  globalThis.window = { Capacitor: { Plugins: { Voice }, isNativePlatform: () => true } };
+  const V = await import('../www/js/voice.js');
+  const h = { hold: true, hints: voiceHints(customers), onFinal: (t) => out.push(t), onState: (s) => out.push(s) };
+  await V.prepare();
+  await V.start(h);
+  V.cancel();
+  await V.start(h);
+  const id = requests[1].id;
+  assert.notEqual(id, requests[0].id);
+  assert.deepEqual(requests[1], { id, hold: true, hints: customers[0].name });
+  f.final({ id: requests[0].id, text: 'قديم' });
+  f.state({ id: requests[0].id, state: 'end' });
+  assert.ok(V.listening());
+  await V.stop();
+  f.state({ id, state: 'processing' });
+  f.final({ id, text: 'رضوان أخذ 3' });
+  f.state({ id, state: 'end' });
+  assert.deepEqual(out, ['processing', 'رضوان أخذ 3', 'end']);
+  assert.equal(V.listening(), false);
 });

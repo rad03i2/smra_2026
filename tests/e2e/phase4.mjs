@@ -88,7 +88,7 @@ export async function phase4(h) {
     const n0 = await ev(() => window.__app.M.ix().moves.length);
     await page.click('.sheet [data-rec-ok]');
     await page.waitForFunction((n) => window.__app.M.ix().moves.length === n + 1, n0);
-    if (await page.$('.sheet')) { await page.keyboard.press('Escape'); await sheetGone(page); }
+    await sheetGone(page);
     const m = await ev(() => { const a = window.__app.M.ix().moves; return a[a.length - 1]; });
     assert.equal(m.typeId, indId); assert.equal(m.full, 2); assert.equal(m.amount, 50000); assert.equal(m.paid || 0, 0);
     assert.equal(await ev((t) => window.__app.M.tstat(t).F, indId), 7);

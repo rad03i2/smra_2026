@@ -10,6 +10,7 @@ import { kindOf, GROUPS, bottles, empties, saleTotal } from './kinds.js';
 import { avatar } from './sheets.js';
 import * as BK from './backup.js';
 import * as UP from './update.js';
+import { profileCard } from './views5.js';
 import { locCard, typesCard } from './views4.js';
 
 const DAY = 86400000;
@@ -37,7 +38,7 @@ export function dayLabel(ms) {
 export const custCount = (n) => countWord(n, ['زبون واحد', 'زبونان', 'زبائن', 'زبونًا']);
 
 /* ---------------- صف الحركة ---------------- */
-function mvDetail(m) {
+function mvDetail(m, hide) {
   const n = m.full || 0, e = m.empty || 0, t = saleTotal(m), paid = m.paid || 0;
   const p = [];
   switch (m.kind) {
@@ -45,14 +46,14 @@ function mvDetail(m) {
       p.push(bottles(n));
       if (e < n) p.push(`${n - e} أمانة`);
       if (e > n) p.push(`رجّع ${empties(e - n)}`);
-      if (paid < t) p.push(paid ? `دفع ${fmtNum(paid)}` : 'دين');
+      if (paid < t) p.push(paid ? `دفع ${hide ? '****' : fmtNum(paid)}` : 'دين');
       break;
     case 'sale_noempty':
       p.push(bottles(n) + (m.opening ? ' أمانة' : ' بلا قشر'));
-      if (!m.opening && paid < t) p.push(paid ? `دفع ${fmtNum(paid)}` : 'دين');
+      if (!m.opening && paid < t) p.push(paid ? `دفع ${hide ? '****' : fmtNum(paid)}` : 'دين');
       break;
     case 'empty_return': case 'empty_lend': case 'fac_send': p.push(empties(e)); break;
-    case 'fac_recv': case 'fac_swap': p.push(bottles(n)); if (paid) p.push('دفع ' + fmtNum(paid)); break;
+    case 'fac_recv': case 'fac_swap': p.push(bottles(n)); if (paid) p.push('دفع ' + (hide ? '****' : fmtNum(paid))); break;
     case 'purchase': case 'damage': p.push(bottles(n + e) + (e ? ' فارغة' : ' ممتلئة')); break;
     case 'adjust': if (n) p.push(`الممتلئ ${n > 0 ? '+' : ''}${n}`); if (e) p.push(`القشر ${e > 0 ? '+' : ''}${e}`); break;
     default: break;
@@ -88,7 +89,8 @@ export function mvRow(m, o) {
     if (af && af.B != null) sub = af.B > 0 ? `<span class="t-red">الرصيد ${fmtNum(af.B)}</span>` : (af.B < 0 ? `<span class="t-blue">له ${fmtNum(-af.B)}</span>` : 'الرصيد 0');
     else if (af && af.FB != null) sub = af.FB > 0 ? `<span class="t-red">علينا ${fmtNum(af.FB)}</span>` : (af.FB < 0 ? `<span class="t-blue">لنا ${fmtNum(-af.FB)}</span>` : 'الرصيد 0');
   } else sub = esc(fmtTime(m.at));
-  const det = mvDetail(m);
+  const det = mvDetail(m, o.hide);
+  if (o.hide && main[0]) main[0] = '****';
   return `<div class="mv tap${m.deleted ? ' del' : ''}" data-act="mv" data-id="${m.id}"><span class="ri ${k.c}">${icon(k.icon)}</span>` +
     `<span class="mt"><b>${esc(k.label)}${who ? ' · ' + esc(who) : ''}</b><span>${esc(o.bal ? fmtTime(m.at) + (det ? ' · ' + det : '') : det)}</span></span>` +
     `<span class="me"><b class="${main[1]}">${main[0]}</b><span>${sub}</span></span></div>`;
@@ -104,6 +106,7 @@ export function timeline(moves, o) {
 function dismissed() {
   try { return JSON.parse(localStorage.getItem('gas.dismiss') || '{}'); } catch (e) { return {}; }
 }
+const amountText = (s, n, unit) => s.hideAmounts ? '****' : (unit ? money(n) : fmtNum(n));
 function homeAlerts(x, s) {
   const out = [];
   const dm = dismissed();
@@ -122,7 +125,7 @@ function homeAlerts(x, s) {
   if (due) add('need', 'blue', 'bell', `${custCount(due)} قد يحتاجون غازًا اليوم حسب عادتهم`, 'data-act="go-cust" data-f="need"');
   M.dueNotes().slice(0, 3).forEach((n) => {
     const who = n.customerId ? M.custName(n.customerId) : '';
-    add('note:' + n.id, 'blue', 'bell-ring', esc(n.text) + (n.customerId && M.cstat(n.customerId).B > 0 ? ` — عليه ${fmtNum(M.cstat(n.customerId).B)}` : '') + (who && n.text.indexOf(who.split(' ')[0]) < 0 ? ` (${esc(who)})` : ''),
+    add('note:' + n.id, 'blue', 'bell-ring', esc(n.text) + (n.customerId && M.cstat(n.customerId).B > 0 ? ` — عليه ${amountText(s, M.cstat(n.customerId).B)}` : '') + (who && n.text.indexOf(who.split(' ')[0]) < 0 ? ` (${esc(who)})` : ''),
       `data-act="note-edit" data-id="${n.id}"`);
   });
   const tmr = dayKey(now() + DAY);
@@ -132,7 +135,7 @@ function homeAlerts(x, s) {
   });
   M.factories().forEach((f) => {
     const fb = M.fstat(f.id).FB;
-    if (f.debtAlert && fb > f.debtAlert) add('fdebt:' + f.id, 'red', 'factory', `علينا لـ${esc(f.name)} ${fmtNum(fb)}`, `data-href="#/factory/${f.id}"`);
+    if (f.debtAlert && fb > f.debtAlert) add('fdebt:' + f.id, 'red', 'factory', `علينا لـ${esc(f.name)} ${amountText(s, fb)}`, `data-href="#/factory/${f.id}"`);
   });
   const lastBk = Math.max(s.lastExternalBackupAt || 0, 0);
   if (x.moves.length >= 10 && now() - lastBk > 7 * DAY) add('backup', 'blue', 'backup', lastBk ? `آخر نسخة خارج الهاتف ${relDays(lastBk)} — خذ نسخة الآن` : 'لم تأخذ نسخة احتياطية خارج الهاتف بعد', 'data-href="#/backup"');
@@ -148,9 +151,9 @@ function home() {
   // الكارد الأخضر ملتصق بالشريط العلوي (يمتد لعرض الشاشة) — ثم التنبيهات والإجراءات
   const html = '<div class="hero flush">' +
     `<div class="hero-date"><span>${WEEKDAYS[d0.getDay()]} ${fmtDate(d0.getTime(), true)}</span>` +
-    `<span class="hd-cash">في اليد <b class="amt">${fmtNum(x.cash)}</b></span></div><div class="hero-grid">` +
-    stat('cash', 'نقد اليوم', `<span class="amt">${money(t.cashIn - t.cashOut)}</span>`, `دخل <span class="amt">${fmtNum(t.cashIn)}</span> · خرج <span class="amt">${fmtNum(t.cashOut)}</span>`, 'data-act="today"') +
-    stat('debt', 'ديون الزبائن', `<span class="amt">${money(x.debtTotal)}</span>`, `على ${custCount(x.debtors)}`, 'data-act="go-cust" data-f="debt"') +
+    `<span class="hd-cash">في اليد <b class="amt">${amountText(s, x.cash)}</b></span></div><div class="hero-grid">` +
+    stat('cash', 'نقد اليوم', `<span class="amt">${amountText(s, t.cashIn - t.cashOut, true)}</span>`, `دخل <span class="amt">${amountText(s, t.cashIn)}</span> · خرج <span class="amt">${amountText(s, t.cashOut)}</span>`, 'data-act="today"') +
+    stat('debt', 'ديون الزبائن', `<span class="amt">${amountText(s, x.debtTotal, true)}</span>`, `على ${custCount(x.debtors)}`, 'data-act="go-cust" data-f="debt"') +
     stat('tank', 'ممتلئ', fmtNum(x.F), `حد التنبيه ${s.lowFullAlert}`, 'data-href="#/stock"', `<div class="meter"><i style="width:${lowPct}%"></i></div>`) +
     stat('tank-o', 'قشر', fmtNum(x.E), `عند المعامل: ${fmtNum(x.AF)}`, 'data-href="#/stock"') +
     '</div></div>' +
@@ -163,11 +166,11 @@ function home() {
     '</div></div></div><div class="col-b">' +
 
     `<div class="section">${sectionHead('اليوم', '<button class="link" data-act="today">التقرير</button>')}<div class="card today tap" data-act="today">` +
-    `<div class="cell"><b>${fmtNum(t.sold)}</b><span>بيع (قنينة)</span></div><div class="cell"><b class="amt">${fmtNum(t.profit)}</b><span>ربح</span></div>` +
-    `<div class="cell"><b class="amt ${t.newDebt ? 't-red' : ''}">${fmtNum(t.newDebt)}</b><span>دين جديد</span></div><div class="cell"><b class="amt">${fmtNum(t.expenses)}</b><span>مصروف</span></div></div></div>` +
+    `<div class="cell"><b>${fmtNum(t.sold)}</b><span>بيع (قنينة)</span></div><div class="cell"><b class="amt">${amountText(s, t.profit)}</b><span>ربح</span></div>` +
+    `<div class="cell"><b class="amt ${t.newDebt ? 't-red' : ''}">${amountText(s, t.newDebt)}</b><span>دين جديد</span></div><div class="cell"><b class="amt">${amountText(s, t.expenses)}</b><span>مصروف</span></div></div></div>` +
 
     `<div class="section">${sectionHead('آخر الحركات', last.length ? '<button class="link" data-href="#/log">الكل</button>' : '')}` +
-    (last.length ? `<div class="list amt-list">${last.map((m) => mvRow(m)).join('')}</div>`
+    (last.length ? `<div class="list amt-list">${last.map((m) => mvRow(m, { hide: s.hideAmounts })).join('')}</div>`
       : '<div class="card">' + emptyState('history', 'لا حركات بعد', 'سجّل أول بيع من زر «سجّل» أو من الأزرار السريعة.',
         `<button class="btn primary" data-act="rec">${icon('bolt')}سجّل أول حركة</button>`) + '</div>') +
     '</div></div></div>';
@@ -176,8 +179,8 @@ function home() {
 
 /* ---------------- الزبائن ---------------- */
 export const CUST_FILTERS = [
-  ['all', 'الكل'], ['debt', 'عليهم دين'], ['credit', 'له علينا'], ['held', 'عندهم أمانة'],
-  ['late', 'متأخرون'], ['need', 'يحتاجون اليوم'], ['pinned', 'مهمّون'], ['nophone', 'بلا هاتف'],
+  ['all', 'الكل'], ['debt', 'عليهم دين'], ['need', 'يحتاجون اليوم'], ['credit', 'له علينا'], ['held', 'عندهم أمانة'],
+  ['late', 'متأخرون'], ['pinned', 'مهمّون'], ['nophone', 'بلا هاتف'],
 ];
 export const CUST_SORTS = [['debt', 'الأكثر دينًا'], ['oldest', 'الأقدم دينًا'], ['recent', 'آخر تعامل'], ['alpha', 'أبجدي']];
 const FILTER_FN = {
@@ -198,8 +201,8 @@ const SORT_FN = {
 };
 export function custRow(c, s) {
   let end;
-  if (s.B > 0) end = `<b class="t-red">${fmtNum(s.B)}</b><span>${s.debtDays ? 'منذ ' + countWord(s.debtDays, DAY_FORMS) : 'اليوم'}</span>`;
-  else if (s.B < 0) end = `<b class="t-blue">${fmtNum(-s.B)}</b><span>له علينا</span>`;
+  if (s.B > 0) end = `<b class="t-red">${amountText(store.getSettings(), s.B)}</b><span>${s.debtDays ? 'منذ ' + countWord(s.debtDays, DAY_FORMS) : 'اليوم'}</span>`;
+  else if (s.B < 0) end = `<b class="t-blue">${amountText(store.getSettings(), -s.B)}</b><span>له علينا</span>`;
   else end = '<b class="t-green">✓</b><span>لا شيء</span>';
   if (s.H > 0) end += `<span class="hb">${icon('tank')}${s.H}</span>`;
   const reg = c.regionId ? M.regionName(c.regionId) : '';
@@ -365,8 +368,7 @@ function stock() {
     `<button class="btn" data-act="stock-purchase">${icon('plus')}شراء قناني</button></div>` +
     `<div class="btn-row" style="margin-top:10px"><button class="btn" data-act="stock-damage">${icon('alert')}تلف/فقد</button>` +
     `<button class="btn" data-act="check">${icon('shield')}فحص الأرقام</button></div>` +
-    `<div class="btn-row" style="margin-top:10px"><button class="btn" data-href="#/types">${icon('types')}${M.multi() || M.useWh() ? 'الأنواع والمخزن' : 'أنواع القناني / مخزن'}</button>` +
-    `<button class="btn" data-href="#/export">${icon('file-sheet')}تصدير Excel</button></div></div>` +
+    `<div class="btn-row" style="margin-top:10px"><button class="btn" data-href="#/types">${icon('types')}${M.multi() || M.useWh() ? 'الأنواع والمخزن' : 'أنواع القناني / مخزن'}</button></div></div>` +
     `<div class="section">${sectionHead('المعامل', facs.length ? '<button class="link" data-href="#/factories">الكل</button>' : '')}` +
     (facs.length ? '<div class="list">' + facs.map((f) => {
       const fs = M.fstat(f.id);
@@ -397,7 +399,7 @@ export function moreItem(ic, color, title, sub, attrs) {
 }
 function more(p, ctx) {
   const u = SY.user();
-  const html =
+  const html = profileCard(u) +
     (SY.available() ? '<div class="list" style="margin-bottom:12px">' +
       moreItem('cloud', 'c-blue', 'الحساب والمزامنة', u ? u.display + ' · ' + (u.role === 'manager' ? 'المدير' + (SY.teamList() ? ' · الفريق ' + SY.teamList().length : '') : 'مساعد') : '', 'data-href="#/account"') + '</div>' : '') +
     '<div class="list">' +
@@ -414,7 +416,6 @@ function more(p, ctx) {
     moreItem('route', 'c-blue', 'جولة اليوم', 'زبائن المنطقة بالترتيب ومن يحتاج اليوم', 'data-href="#/route"') +
     '</div><div class="list" style="margin-top:12px">' +
     moreItem('backup', 'c-green', 'النسخ الاحتياطي', backupSub(), 'data-href="#/backup"') +
-    moreItem('file-sheet', 'c-green', 'تصدير Excel', 'الزبائن والحركات والمعامل والمصروفات في ملف واحد', 'data-href="#/export"') +
     moreItem('settings', 'c-gray', 'الإعدادات', 'المظهر، الخط، الأصوات، «سجّل»', 'data-href="#/settings"') +
     moreItem('cloud-down', 'c-blue', 'تحديث التطبيق', updSub(ctx), 'data-href="#/update"') +
     '</div>' + versionLine(ctx);
@@ -482,7 +483,7 @@ function settings(p, ctx) {
     seg('haptics', s.haptics ? 1 : 0, [[1, 'مفعّل'], [0, 'معطّل']], 'bool') + '</div></div></div>' +
 
     `<div class="section">${sectionHead('«سجّل»')}<div class="list">` +
-    moreItem('mic', 'c-green', 'الصوت بلا إنترنت', 'نزّل العربية ليعمل الإدخال الصوتي بلا إنترنت وأسرع', 'data-href="#/voice"') +
+    moreItem('mic', 'c-green', 'الصوت بلا إنترنت', 'حزمة العربية المدمجة وتجربة الميكروفون', 'data-href="#/voice"') +
     `<div class="set-block"><div class="bl">${icon('bolt')}«دفع 25» تعني</div>` +
     seg('smallNumbersAreThousands', s.smallNumbersAreThousands ? 1 : 0, [[1, '25,000 (آلاف)'], [0, '25 دينار']], 'bool') + '</div>' +
     `<div class="set-block"><div class="bl">${icon('cash')}البيع بلا ذكر الدفع يُسجَّل</div>` +

@@ -142,12 +142,12 @@ export async function phase3(h) {
     await sheetGone(page);
   });
 
-  await step('P3-5. إخفاء المبالغ: زر العين في الرئيسية ← تمويه الأرقام المالية', async () => {
+  await step('P3-5. إخفاء المبالغ: زر العين في الرئيسية ← نجوم بدل الأرقام المالية', async () => {
     await nav(page, '#/');
     await page.click('#top [data-act=hide-amt]');
     await page.waitForFunction(() => document.documentElement.classList.contains('hide-amt'));
-    const sh = await page.evaluate(() => getComputedStyle(document.querySelector('.hero .amt')).color);
-    assert.equal(sh, 'rgba(0, 0, 0, 0)');
+    await page.waitForFunction(() => document.querySelector('.hero .amt').textContent === '****');
+    assert.ok(await page.evaluate(() => Array.from(document.querySelectorAll('.amt')).every((el) => el.textContent === '****')));
     await page.waitForTimeout(150);
     await shot(page, '74-hidden-amounts');
     await page.click('#top [data-act=hide-amt]');
@@ -282,6 +282,9 @@ export async function phase3(h) {
     await p.waitForFunction((n) => window.__app.M.ix().moves.length === n + 1, ix0);
     const m = await p.evaluate(() => { const a = window.__app.M.ix().moves; return a[a.length - 1]; });
     assert.equal(m.kind, 'sale'); assert.equal(m.full, 2); assert.equal(m.paid, 20000);
+    await sheetGone(p);
+    await p.click('#tabs .tab-rec');
+    await sheetOpen(p);
     // الضغط المطوّل: اضغط وتكلّم (لا يسأل مرة أخرى)
     await p.evaluate(() => { window.__srText = 'علي رجع قشرتين'; });
     const b2 = await (await p.$('.sheet [data-mic]')).boundingBox();
@@ -337,7 +340,6 @@ export async function phase3(h) {
     await p.click('.sheet [data-rec-ok]');
     await p.waitForFunction((n) => window.__app.M.ix().moves.length === n + 1, n0);
     // نقرة عادية على الزر تفتح الشيت للكتابة (بلا تسجيل)
-    await p.keyboard.press('Escape');
     await sheetGone(p);
     await p.click('#tabs [data-act=rec]');
     await sheetOpen(p);

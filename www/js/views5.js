@@ -51,31 +51,80 @@ function syncCard() {
     (n ? `<span class="re"><b class="num">${fmtNum(n)}</b>&nbsp;معلّق</span>` : '') + '</div>';
 }
 
+const ownerName = 'أبو سمرة الجبوري';
+function portrait(u) {
+  if (!u || u.role === 'manager') return '<span class="portrait"><img src="img/manager.webp" alt=""></span>';
+  const id = String(u.id || u.username || u.display);
+  let hue = 17;
+  for (let i = 0; i < id.length; i++) hue = (hue * 31 + id.charCodeAt(i)) % 360;
+  const initials = (u.display || u.username || 'م').trim().split(/\s+/).slice(0, 2).map((w) => w[0]).join(' ');
+  return `<span class="portrait initials" style="background:hsl(${hue},52%,32%)">${esc(initials)}</span>`;
+}
+export function profileCard(u) {
+  const manager = !u || u.role === 'manager';
+  const name = u && u.display ? u.display : ownerName;
+  const action = SY.available() ? 'data-href="#/account"' : 'data-act="sb-link"';
+  return `<button type="button" class="profile-card" ${action}>${portrait(u)}` +
+    `<span class="profile-name"><b>${esc(name)}</b><span>${manager ? 'مدير' : 'مساعد'}</span></span></button>`;
+}
+
+function linkSheet() {
+  if (SY.available()) return;
+  openSheet({
+    title: 'ربط Supabase',
+    body: '<p class="faint">استخدم مشروعك فقط. خذ نسخة احتياطية قبل الربط، وابدأ بهاتف المدير.</p>' +
+      '<div class="field"><label for="sb-url">رابط المشروع</label><input class="input" id="sb-url" type="url" dir="ltr" placeholder="https://….supabase.co" autocomplete="off"></div>' +
+      '<div class="field"><label for="sb-key">مفتاح النشر العام</label><input class="input" id="sb-key" dir="ltr" placeholder="sb_publishable_…" autocomplete="off" spellcheck="false"></div>' +
+      '<p class="faint">لا تُدخل كلمة مرور قاعدة البيانات أو مفتاحًا سريًا.</p><div class="t-red" role="alert" data-link-error></div>',
+    foot: '<button class="btn primary block big" data-link-go>تحقق واربط هذا الجهاز</button>',
+    onOpen(el) {
+      const btn = q(el, '[data-link-go]');
+      btn.addEventListener('click', async () => {
+        btn.disabled = true;
+        q(el, '[data-link-error]').textContent = 'جارٍ التحقق…';
+        try {
+          await SY.linkProject(q(el, '#sb-url').value, q(el, '#sb-key').value, () => el.classList.contains('in'));
+        } catch (e) {
+          btn.disabled = false;
+          q(el, '[data-link-error]').textContent = e.message;
+        }
+      });
+    },
+  });
+}
+
 /* ───── الدخول والإعداد الأول ───── */
 function login(p, ctx) {
   const st = ctx.state('login', { mode: '', setup: null, checking: false, err: '', busy: false, username: '' });
-  if (st.setup === null && !st.checking) {
+  const local = !SY.available();
+  if (!local && st.setup === null && !st.checking) {
     st.checking = true;
     SY.isSetup().then((v) => { st.setup = v; }).catch((e) => { st.err = e.message; st.setup = true; })
       .then(() => { st.checking = false; ctx.schedule(); });
   }
   const mode = st.mode || (st.setup === false ? 'setup' : 'login');
-  const hasLocal = store.all('movements').length + store.all('customers').length > 0;
-  const hero = `<div class="w-hero"><div class="ei">${icon('flame-fill')}</div><h2>وكيل الغاز</h2>` +
-    `<p>${mode === 'setup' ? 'أنشئ حساب المدير — بياناتك تُحفظ في السحابة وتصل لها من أي جهاز' : 'سجّل الدخول لتصل لبياناتك'}</p></div>`;
+  const hasLocal = SY.hasLocalData();
+  const hero = `<div class="login-hero"><div class="login-mark">${icon('flame-fill')}</div><h2>وكيل الغاز</h2>` +
+    `<p>${mode === 'setup' ? 'أنشئ حساب المدير لمزامنة بيانات المحل' : 'أهلًا بك، سجّل الدخول إلى حسابك'}</p></div>`;
   const err = st.err ? `<div class="note bad" style="margin-bottom:12px">${icon('alert')}<span>${esc(st.err)}</span></div>` : '';
   const userF = `<div class="field"><label>اسم المستخدم</label><input class="input ltr" name="username" value="${esc(st.username)}" autocomplete="username" autocapitalize="none" autocorrect="off" spellcheck="false" placeholder="مثلًا: radwan" dir="ltr"></div>`;
   const passF = `<div class="field"><label>كلمة المرور</label><div class="pw"><input class="input ltr" name="password" type="password" autocomplete="${mode === 'setup' ? 'new-password' : 'current-password'}" dir="ltr">` +
     `<button type="button" class="pw-eye" data-act="pw-eye" aria-label="إظهار">${icon('eye')}</button></div></div>`;
   let body;
-  if (st.setup === null) {
+  if (local) {
+    body = `<div class="card"><fieldset class="login-preview" disabled>${userF}${passF}` +
+      '<button type="button" class="btn block big" disabled>تسجيل الدخول</button></fieldset>' +
+      '<p class="faint login-hint">يتفعّل تسجيل الدخول بعد ربط التطبيق بمشروع Supabase.</p>' +
+      '<button type="button" class="btn primary block big" data-act="local-continue">متابعة بدون حساب</button>' +
+      '<button type="button" class="btn ghost block" data-act="sb-link">ربط Supabase</button></div>';
+  } else if (st.setup === null) {
     body = `<div class="card cloud-wait"><div class="spin"></div><b>جارٍ الاتصال…</b></div>`;
   } else if (mode === 'setup') {
     body = `<form data-form="sb-setup" class="card">` +
       `<div class="field"><label>اسم المحل</label><input class="input" name="shop" value="${esc(store.getSettings().shopName || '')}" placeholder="مثلًا: أبو علي للغاز" autocomplete="off"></div>` +
-      `<div class="field"><label>اسمك (يظهر في السجل)</label><input class="input" name="display" placeholder="مثلًا: رضوان" autocomplete="off"></div>` +
+      `<div class="field"><label>اسمك (يظهر في السجل)</label><input class="input" name="display" value="${ownerName}" autocomplete="off"></div>` +
       userF + passF +
-      (hasLocal ? `<label class="chk"><input type="checkbox" name="keepLocal" checked><span>ارفع البيانات الموجودة في هذا الجهاز للسحابة</span></label>` : '') +
+      (hasLocal ? `<label class="chk"><input type="checkbox" name="keepLocal" checked required><span>ارفع البيانات الموجودة في هذا الجهاز للسحابة</span></label>` : '') +
       `<button class="btn primary big block" type="submit"${st.busy ? ' disabled' : ''}>${icon('cloud-up')}${st.busy ? 'جارٍ الإنشاء…' : 'أنشئ الحساب'}</button>` +
       '</form>' +
       (st.setup ? `<button type="button" class="btn ghost block" style="margin-top:10px" data-act="sb-mode" data-m="login">عندي حساب — تسجيل الدخول</button>` : '');
@@ -85,7 +134,8 @@ function login(p, ctx) {
       (st.setup === false ? `<button type="button" class="btn ghost block" style="margin-top:10px" data-act="sb-mode" data-m="setup">أول مرة؟ إعداد حساب المدير</button>` :
         '<p class="faint login-hint">المساعد: اطلب اسم المستخدم وكلمة المرور من المدير.</p>');
   }
-  return { tab: 'home', title: mode === 'setup' ? 'الإعداد الأول' : 'تسجيل الدخول', bare: true, tools: '', html: `<div class="welcome login">${hero}${err}${body}</div>` };
+  if (SY.canCancelLink() && !st.busy) body += '<button type="button" class="btn ghost block" data-act="sb-unlink">إلغاء الربط والعودة</button>';
+  return { tab: 'home', title: mode === 'setup' ? 'الإعداد الأول' : 'تسجيل الدخول', bare: true, tools: '', html: `<div class="welcome login entrance">${hero}${err}${body}</div>` };
 }
 
 function cloudWait(p, ctx) {
@@ -123,7 +173,7 @@ function account(p, ctx) {
     }
     html += `<div class="section"><div class="section-h"><h3>الفريق</h3><button class="link" data-act="sb-team-new">${icon('user-plus', 's')}إضافة مساعد</button></div>` +
       (team ? `<div class="list">${team.map((x) => `<div class="row tap" data-act="sb-team-edit" data-id="${esc(x.id)}">` +
-        `<span class="ri ${x.role === 'manager' ? 'c-green' : x.active ? 'c-blue' : 'c-gray'}">${icon(x.role === 'manager' ? 'shield' : 'user')}</span>` +
+        portrait(x) +
         `<span class="rt"><b>${esc(x.display)}${x.active ? '' : ' <small class="t-red">(موقوف)</small>'}</b><span><bdi dir="ltr">@${esc(x.username)}</bdi> · ${roleName(x.role)} · ${esc(ago(x.ago))}</span></span>` +
         `${icon('chevron-left', 's faint')}</div>`).join('')}</div>` +
         (team.length < 2 ? '<p class="faint login-hint">أضف مساعدًا ليسجّل من جهازه وترى كل شيء فورًا عندك.</p>' : '')
@@ -177,6 +227,14 @@ function teamSheet(x, ctx) {
 
 /* ───── الإجراءات والنماذج ───── */
 export const actions5 = {
+  'local-continue'(el, ctx) {
+    if (SY.available()) return;
+    ctx.state('firstVisit').continued = true;
+    location.replace('#/welcome');
+    ctx.schedule();
+  },
+  'sb-link'() { linkSheet(); },
+  'sb-unlink'() { SY.cancelLink(); },
   'sb-mode'(el, ctx) { const st = ctx.state('login'); st.mode = el.getAttribute('data-m'); st.err = ''; ctx.schedule(); },
   'pw-eye'(el) {
     const inp = el.parentNode.querySelector('input');
@@ -237,7 +295,7 @@ export const forms5 = {
     st.username = (data.username || '').trim().toLowerCase();
     const shop = (data.shop || '').trim();
     return submitAuth(ctx, async () => {
-      await SY.setup({ shop, display: (data.display || '').trim(), username: st.username, password: data.password || '', keepLocal: !!data.keepLocal });
+      await SY.setup({ shop, display: (data.display || '').trim(), username: st.username, password: data.password || '', keepLocal: SY.hasLocalData() || !!data.keepLocal });
       if (shop && shop !== store.getSettings().shopName) await store.setSettings({ shopName: shop });
     });
   },

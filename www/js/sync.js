@@ -57,17 +57,17 @@ export function friendly(e) {
 }
 
 // المفاتيح الجديدة (sb_publishable_…) ليست JWT فلا تُرسل في Authorization؛ القديمة (eyJ…) تُرسل.
-function headers() {
-  const h = { apikey: KEY0, 'Content-Type': 'application/json' };
-  if (KEY0.indexOf('eyJ') === 0) h.Authorization = 'Bearer ' + KEY0;
+function headers(key = KEY0) {
+  const h = { apikey: key, 'Content-Type': 'application/json' };
+  if (key.indexOf('eyJ') === 0) h.Authorization = 'Bearer ' + key;
   return h;
 }
-async function rpc(fn, body, timeout) {
+async function rpc(fn, body, timeout, url = URL0, key = KEY0) {
   const ctl = typeof AbortController !== 'undefined' ? new AbortController() : null;
   const t = setTimeout(() => { if (ctl) ctl.abort(); }, timeout || 20000);
   try {
-    const r = await fetch(URL0.replace(/\/$/, '') + '/rest/v1/rpc/' + fn, {
-      method: 'POST', signal: ctl ? ctl.signal : undefined, headers: headers(), body: JSON.stringify(body || {}),
+    const r = await fetch(url.replace(/\/$/, '') + '/rest/v1/rpc/' + fn, {
+      method: 'POST', signal: ctl ? ctl.signal : undefined, headers: headers(key), redirect: 'error', body: JSON.stringify(body || {}),
     });
     const txt = await r.text();
     if (!r.ok) {
@@ -98,6 +98,38 @@ async function expired(e) {
 }
 
 /* ───── الإعداد الأول والدخول والخروج ───── */
+// ربط يدوي من الملف الشخصي، نتحقق من تهيئة مشروع المستخدم قبل حفظ العنوان.
+export async function linkProject(url, key, stillOpen) {
+  if (available() || cfg()) return;
+  url = url.trim().replace(/\/+$/, '');
+  key = key.trim();
+  if (!/^https:\/\/[a-z0-9]{20}\.supabase\.co$/.test(url) || !/^sb_publishable_[A-Za-z0-9_-]{12,}$/.test(key)) {
+    throw new Error('أدخل رابط المشروع ومفتاح النشر العام فقط.');
+  }
+  let setup;
+  try { setup = await rpc('is_setup', {}, 12000, url, key); } catch (e) { throw new Error(friendly(e)); }
+  if (typeof setup !== 'boolean') throw new Error('تحقق من إعداد قاعدة البيانات أولًا.');
+  if (setup && hasLocalData()) throw new Error('هذا المشروع يحوي حسابًا مسبقًا. لم نغيّر بيانات الهاتف. راجع النسخة الاحتياطية قبل نقل البيانات.');
+  if (stillOpen && !stillOpen()) return;
+  localStorage.setItem('gas.sb', JSON.stringify({ url, key, pending: true }));
+  location.reload();
+}
+export function hasLocalData() {
+  return S.getSettings().onboarded || S.TABLES.some((t) => t !== 'cylTypes' && S.allRaw(t).length) || S.allRaw('cylTypes').length > 1;
+}
+export const canCancelLink = () => !!(!SUPABASE_URL && OV && OV.pending && !cfg());
+export function cancelLink() {
+  if (!canCancelLink()) return;
+  localStorage.removeItem('gas.sb');
+  location.replace('#/');
+  location.reload();
+}
+function confirmLink() {
+  if (!OV || !OV.pending || SUPABASE_URL) return;
+  delete OV.pending;
+  localStorage.setItem('gas.sb', JSON.stringify(OV));
+}
+
 export async function isSetup() {
   try { return !!(await rpc('is_setup', {}, 12000)); } catch (e) { throw new Error(friendly(e)); }
 }
@@ -106,6 +138,7 @@ export async function setup(o) {
   let r;
   try { r = await rpc('setup_workspace', { p_name: o.shop || '', p_username: o.username, p_password: o.password, p_display: o.display }); } catch (e) { throw new Error(friendly(e)); }
   if (!r || r.error) throw new Error(friendly(new Error((r && r.error) || 'bad credentials')));
+  confirmLink();
   if (!o.keepLocal) await S.wipeAll();
   await S.setSyncCfg({ token: r.token, user: r.user });
   if (o.keepLocal) {
@@ -117,9 +150,11 @@ export async function setup(o) {
 }
 /** دخول: يمسح الجهاز ثم يسحب كل شيء من السحابة */
 export async function login(username, password) {
+  if (canCancelLink() && hasLocalData()) throw new Error('توجد بيانات على هذا الهاتف. ألغِ الربط وراجع النسخة الاحتياطية أولًا.');
   let r;
   try { r = await rpc('login', { p_username: username, p_password: password }); } catch (e) { throw new Error(friendly(e)); }
   if (!r || r.error) throw new Error(friendly(new Error((r && r.error) || 'bad credentials')));
+  confirmLink();
   await S.wipeAll();
   await S.setSyncCfg({ token: r.token, user: r.user });
   rt.open();

@@ -52,6 +52,7 @@ alter table public.users enable row level security;
 alter table public.sessions enable row level security;
 alter table public.records enable row level security;
 alter table public.heartbeat enable row level security;
+revoke all on public.workspaces, public.users, public.sessions, public.records, public.heartbeat from public, anon, authenticated;
 
 -- ───── مساعدات داخلية (غير قابلة للاستدعاء من التطبيق) ─────
 create or replace function public._h(k text) returns text
@@ -95,6 +96,7 @@ returns jsonb language plpgsql security definer set search_path = public, extens
 declare w text := 'w' || encode(extensions.gen_random_bytes(6), 'hex'); u users; uname text := lower(trim(p_username));
 begin
   -- المشروع خاص بهذا التطبيق: مساحة واحدة فقط، فلا يستطيع أحد آخر إنشاء مساحة بالمفتاح العام
+  lock table public.workspaces in exclusive mode;
   if exists (select 1 from workspaces) then raise exception 'already set up'; end if;
   if uname !~ '^[a-z0-9_.]{3,30}$' then raise exception 'bad username'; end if;
   if length(coalesce(p_password, '')) < 6 then raise exception 'weak password'; end if;
@@ -119,7 +121,7 @@ begin
   if u.id is null then return jsonb_build_object('error', 'bad credentials'); end if;
   if u.locked_until is not null and u.locked_until > now() then raise exception 'locked'; end if;
   if not u.active then raise exception 'disabled'; end if;
-  if u.pass_hash <> extensions.crypt(p_password, u.pass_hash) then
+  if nullif(p_password, '') is null or u.pass_hash is distinct from extensions.crypt(p_password, u.pass_hash) then
     -- لا نرفع استثناءً هنا لئلا يتراجع تسجيل المحاولة الفاشلة
     update users set
       fails = case when fails + 1 >= 8 then 0 else fails + 1 end,

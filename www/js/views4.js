@@ -5,7 +5,6 @@ import * as store from './store.js';
 import * as M from './model.js';
 import { sectionHead, seg } from './views.js';
 import * as V from './voice.js';
-import { createVoiceModel } from './voice-model.js';
 
 const n4 = (t) => `ممتلئ ${fmtNum(t.F)} · قشر ${fmtNum(t.E)} · عند المعامل ${fmtNum(t.AF)} · أمانة ${fmtNum(t.H)}`;
 
@@ -77,63 +76,15 @@ function exportScreen() {
   return { tab: 'more', title: 'تصدير Excel', back: true, html };
 }
 
-/* ---------------- الصوت بلا إنترنت (#/voice) ---------------- */
-// الحالة تُقرأ من الهاتف مرة عند فتح الشاشة وتُحدَّث مع تقدّم التنزيل
-let model;
-export function voiceModel(ctx) {
-  if (!model) {
-    model = createVoiceModel(V, () => ctx.schedule());
-    const sync = () => model.show(location.hash === '#/voice' && !document.hidden);
-    document.addEventListener('visibilitychange', sync);
-    window.addEventListener('hashchange', sync);
-    window.addEventListener('focus', () => {
-      if (location.hash === '#/voice' && !document.hidden) model.refresh();
-    });
-    sync();
-  }
-  return model;
-}
-function voiceScreen(p, ctx) {
-  const vs = voiceModel(ctx).state;
-  const st = vs.info || { state: 'checking' };
-  const dl = vs.download;
-  const card = (cls, ic, title, sub, extra) =>
-    `<div class="card"><div class="row" style="padding:0"><span class="ri ${cls}">${icon(ic)}</span><span class="rt"><b>${title}</b><span>${sub}</span></span></div>${extra || ''}</div>`;
-  const dlBtn = `<button class="btn primary block big" style="margin-top:12px" data-act="voice-dl">${icon('download')}${dl ? 'إعادة المحاولة' : 'نزّل العربية'}</button>`;
-  const setBtn = `<button class="btn block" style="margin-top:12px" data-act="voice-settings">${icon('settings')}افتح إعدادات الإدخال الصوتي</button>`;
-  const steps = '<ol class="upd-steps" style="margin-top:10px"><li>افتح خدمة الإدخال الصوتي في الهاتف</li><li>اختر «التعرّف على الكلام بلا اتصال» أو «اللغات»</li><li>نزّل العربية ثم ارجع إلى التطبيق</li></ol>';
-  let main;
-  if (st.state === 'web') main = card('c-gray', 'device', 'هذه الميزة في التطبيق على الهاتف', 'في المتصفح يستعمل الصوت خدمة المتصفح');
-  else if (st.state === 'checking') main = card('c-blue spin', 'refresh', 'أفحص العربية على هاتفك…', '');
-  else if (st.state === 'installed') main = card('c-green', 'check-circle', 'العربية منزّلة على الهاتف ✓', 'جاهزة للتعرّف على الكلام بلا إنترنت' + (st.lang ? ' · ' + esc(st.lang) : ''));
-  else if (dl && dl.state === 'error') {
-    const why = dl.code === 1 || dl.code === 2 ? 'تحقّق من اتصال الإنترنت ثم أعد المحاولة.' : 'أعد المحاولة أو نزّلها من إعدادات الهاتف.';
-    main = card('c-amber', 'alert', 'تعذّر تنزيل العربية', why, dlBtn + setBtn);
-  } else if (dl && dl.slow) {
-    main = card('c-amber', 'info', 'لم يؤكّد الهاتف اكتمال التنزيل بعد', 'تحقّق من اتصال Wi-Fi والمساحة المتاحة. سنواصل الفحص تلقائيًا.', dlBtn + setBtn);
-  } else if (dl) {
-    const pct = dl.progress;
-    const title = pct ? (pct === 100 ? 'جارٍ تثبيت العربية…' : 'جارٍ تنزيل العربية · ' + pct + '%')
-      : dl.state === 'scheduled' ? 'التنزيل في قائمة الانتظار' : 'بانتظار تأكيد الهاتف…';
-    const hint = pct ? 'اترك الهاتف متصلًا بالإنترنت.' : 'قد يحتاج الهاتف إلى Wi-Fi. سنفحص التثبيت تلقائيًا.';
-    const bar = pct
-      ? `<div class="pbar upd-bar" role="progressbar" aria-label="تنزيل العربية" aria-valuenow="${pct}"><i style="width:${pct}%"></i></div>`
-      : '<div class="pbar upd-bar voice-loading" role="progressbar" aria-label="بانتظار تنزيل العربية"><i></i></div>';
-    main = card('c-blue', 'cloud-down', title, hint, bar + setBtn);
-  } else if (st.state === 'downloadable') {
-    main = card('c-amber', 'cloud-down', 'العربية متوفرة للتنزيل', 'نزّلها مرة واحدة بالإنترنت لتستخدم الصوت بلا اتصال.', dlBtn);
-  } else {
-    main = card('c-amber', 'info', 'نزّل العربية من إعدادات الهاتف',
-      st.state === 'online' ? 'خدمة الصوت الحالية تتعرّف على العربية عبر الإنترنت فقط.' : 'تعذّر فحص العربية مباشرةً على هذا الهاتف.', steps + setBtn);
-  }
-  const html = main +
-    `<div class="btn-row" style="margin-top:12px"><button class="btn" data-act="voice-test">${icon('mic')}جرّب الصوت</button>` +
-    `<button class="btn" data-act="voice-refresh">${icon('refresh')}إعادة الفحص</button></div>` +
-    `<div class="section">${sectionHead('للهجة العراقية')}<div class="card"><ul class="tips">` +
-    '<li>اضغط مطوّلًا على زر «سجّل» في الأسفل وتكلّم فورًا، واترك الزر حين تنتهي.</li>' +
-    '<li>قل الاسم أولًا ثم العدد والمبلغ: «رضوان أخذ ثلاث قناني ودفع عشرين».</li>' +
-    '<li>ما تقوله يبقى ظاهرًا ولا يُسجَّل شيء قبل «تأكيد».</li>' +
-    '<li>إن تكرر خطأ في اسم زبون، صحّحه مرة واضغط «تذكّر» فيفهمه بعدها.</li></ul></div></div>';
+function voiceScreen() {
+  const local = V.isNative();
+  const html = `<div class="card"><div class="rc-h"><span class="ri c-green">${icon('mic')}</span><b>${local ? 'العربية مدمجة في التطبيق' : 'الصوت في المتصفح'}</b></div>` +
+    `<p class="faint">${local ? 'يُحلّل هاتفك الكلام محليًا حتى بدون إنترنت. لا تحتاج إلى تنزيل لغة أو تغيير إعدادات الهاتف.' : 'النسخة المثبّتة على أندرويد تتضمن حزمة العربية. قد يحتاج المتصفح إلى اتصال بالإنترنت.'}</p>` +
+    (V.supported() ? `<button class="btn primary block" data-act="voice-test">${icon('mic')}جرّب الصوت</button>` : '') +
+    `</div><div class="section">${sectionHead('للهجة العراقية')}<div class="card"><ul class="tips">` +
+    '<li>اضغط مطوّلًا على «سجّل» وتكلّم، ثم اترك الزر حين تنتهي.</li>' +
+    '<li>جرّب «رضوان أخذ ثلاث قناني» أو «سجّل ثلاث تلاف على رضوان عبد الهادي».</li>' +
+    '<li>راجع الاسم والمبلغ قبل «تأكيد». يمكنك لمس النص لتصحيحه.</li></ul></div></div>';
   return { tab: 'more', title: 'الصوت بلا إنترنت', back: true, html };
 }
 

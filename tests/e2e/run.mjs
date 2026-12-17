@@ -71,6 +71,10 @@ async function newPage(browser, base, opts) {
   page.on('pageerror', (e) => page.errors.push(e.message));
   await page.goto(base);
   await page.waitForSelector('#view .wrap');
+  await page.waitForSelector('[data-act=local-continue]');
+  assert.equal(await page.isDisabled('[name=password]'), true);
+  await page.click('[data-act=local-continue]');
+  await page.waitForFunction(() => location.hash === '#/welcome' && !document.querySelector('.login-preview'));
   if (doSeed) await seed(page);
   return page;
 }
@@ -169,7 +173,7 @@ async function main() {
     await page.click('#tabs [data-act=rec]');
     await sheetOpen(page);
     await page.waitForTimeout(120);
-    assert.equal(await page.evaluate(() => document.activeElement && document.activeElement.hasAttribute('data-rec-input')), true);
+    assert.equal(await page.evaluate(() => document.activeElement && document.activeElement.hasAttribute('data-rec-input')), false);
     await recSay(page, 'أحمد أخذ ٣ قناني');
     assert.match(await page.getAttribute('[data-rec-preview]', 'class'), /ok/);
     const card = await page.textContent('[data-rec-preview]');
@@ -179,14 +183,33 @@ async function main() {
     await page.click('[data-rec-ok]');
     await page.waitForSelector('.toast.in');
     assert.match(await page.textContent('.toast'), /سُجّل البيع — 3 قناني لـأحمد \(30,000 د.ع\)/);
-    assert.equal(await page.inputValue('[data-rec-input]'), '');
-    await page.keyboard.press('Escape');
     await sheetGone(page);
     const c = await custBy(page, 'أحمد');
     assert.ok(c, 'الزبون أُنشئ بإملائه الأصلي');
     assert.deepEqual([c.B, c.H], [0, 0]);
     const x = await ixv(page);
     assert.deepEqual([x.F, x.E, x.cash], [47, 13, 130000]);
+  });
+
+  await step('اختيار زبون موجود والبحث داخل الإجراءات السريعة', async () => {
+    for (const act of ['sale', 'payment', 'debt', 'empty']) {
+      await page.click('.qa [data-act=' + act + ']');
+      await sheetOpen(page);
+      assert.equal(await page.locator('[data-pick-q]').count(), 0);
+      await page.click('[data-pick-open]');
+      await page.waitForSelector('.customer-picker.in [data-pick-id]');
+      assert.match(await page.textContent('[data-pick-res]'), /أحمد/);
+      await page.fill('[data-pick-q]', 'أحم');
+      await page.click('[data-pick-id]');
+      await page.waitForSelector('.customer-picker', { state: 'detached' });
+      assert.match(await page.textContent('[data-picker]'), /أحمد/);
+      await page.click('[data-pick-clear]');
+      await page.click('.customer-picker [data-sheet-close]');
+      await page.waitForSelector('.customer-picker', { state: 'detached' });
+      assert.match(await page.textContent('[data-picker]'), /أحمد/);
+      await page.click('[data-sheet-close]');
+      await sheetGone(page);
+    }
   });
 
   await step('3. بيع 2 بقشرة واحدة دينًا من صفحة الزبون', async () => {
@@ -267,7 +290,9 @@ async function main() {
       const ok = await page.evaluate(() => !document.querySelector('[data-rec-ok]').disabled);
       if (!ok) { bad.push(t + ' ← ' + (await page.textContent('[data-rec-preview]'))); await page.fill('[data-rec-input]', ''); continue; }
       await page.keyboard.press('Enter');
-      await page.waitForFunction(() => document.querySelector('[data-rec-input]').value === '');
+      await sheetGone(page);
+      await page.click('#tabs .tab-rec');
+      await sheetOpen(page);
     }
     assert.deepEqual(bad, []);
     await recSay(page, 'شكد عند كريم');

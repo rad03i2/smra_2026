@@ -1,6 +1,7 @@
 // شيت «سجّل» (القسم 9.1): حقل نص + معاينة حيّة مع كل حرف + شرائح الاختيار + تأكيد بضغطة (لا تسجيل بلا تأكيد).
-// بعد التأكيد يُفرَّغ الحقل لأمر آخر. سجل آخر 20 أمرًا (سهم للأعلى أو شرائح «آخر الأوامر»).
+// بعد التأكيد تُغلق النافذة عند نجاح الحفظ. سجل آخر 20 أمرًا (سهم للأعلى أو شرائح «آخر الأوامر»).
 import { icon, toast, openSheet, confirmBox } from './ui.js';
+import { voiceHints, cleanTranscript } from './voice-model.js';
 import * as V from './voice.js';
 import { esc, fmtNum, fmtMoney, normAr, now, toLatin } from './util.js';
 import { haptic, sfx, fxFor } from './fx.js';
@@ -184,10 +185,6 @@ function queryCard(r) {
   return '<p class="faint">اسأل مثلًا: «شكد يطلبني حسين» أو «شكد عندي ممتلئ»</p>';
 }
 
-const VOICE_TIP = 'gas.voiceTip';
-const lsGet = (k) => { try { return localStorage.getItem(k); } catch (e) { return null; } };
-const lsSet = (k, v) => { try { localStorage.setItem(k, v); } catch (e) { /* ممتلئ */ } };
-
 export function recSheet(prefill, opts) {
   opts = opts || {};
   const st = { text: prefill || '', r: null, pick: null, option: null, payMode: null, facPick: null, hist: -1 };
@@ -214,7 +211,8 @@ export function recSheet(prefill, opts) {
       const card = el.querySelector('[data-rec-preview]');
       const chipsBox = el.querySelector('[data-rec-chips]');
       const ok = el.querySelector('[data-rec-ok]');
-      let pctx = M.parseCtx();
+      let saving = false;
+      const pctx = M.parseCtx();
       let cur = null;
 
       const draw = () => {
@@ -303,7 +301,7 @@ export function recSheet(prefill, opts) {
       };
 
       const confirm = async () => {
-        if (opts.hold && V.listening()) return;
+        if (saving || V.listening()) return;
         if (!cur || ok.disabled || cur.missing.length) {
           if (cur && cur.missing.indexOf('price') >= 0) return openDetailed();
           haptic('error'); sfx.play('error');
@@ -313,26 +311,30 @@ export function recSheet(prefill, opts) {
         const text = inp.value.trim();
         const mv = Object.assign({}, cur.mv, { cmdText: text });
         ok.disabled = true;
+        saving = true;
+        inp.blur();
         try {
           const res = await M.record(mv, cur.opts);
           pushHistory(text);
           fxFor(mv.kind, res.added);
-          toast(toastText(res.rec, res.who), { kind: 'ok', undo: () => store.undo(res.undo).then(() => sfx.play('undo')) });
-          // ذاكرة التصحيح: «حمودي» = أحمد محمود؟
           const said = st.pick && st.pick.said;
           const target = st.pick && st.pick.id ? M.cust(st.pick.id) : null;
-          if (said && target && normAr(said) !== normAr(target.name) && !(target.aliases || []).some((a) => normAr(a) === normAr(said))) {
-            card.className = 'rec-card';
-            card.innerHTML = `<div class="rc-l">تذكّر أن «${esc(said)}» = ${esc(target.name)}؟</div>` +
-              `<div class="btn-row" style="margin-top:8px"><button type="button" class="btn primary" data-alias="${target.id}" data-said="${esc(said)}">نعم، تذكّر</button><button type="button" class="btn" data-noalias>لا</button></div>`;
-          }
-          inp.value = '';
-          st.pick = null; st.option = null; st.payMode = null; st.facPick = null; st.hist = -1;
-          pctx = M.parseCtx();
-          if (!said) draw();
-          else { chipsBox.innerHTML = ''; ok.disabled = true; }
-          inp.focus();
+          const remember = said && target && normAr(said) !== normAr(target.name) &&
+            !(target.aliases || []).some((a) => normAr(a) === normAr(said));
+          sheet.close('done');
+          toast(toastText(res.rec, res.who) + (remember ? ` · اضغط لتذكّر «${said}» كاسم لـ${target.name}` : ''), {
+            kind: 'ok', undo: () => store.undo(res.undo).then(() => sfx.play('undo')),
+            onTap: remember ? async () => {
+              const c = M.cust(target.id);
+              if (!c) return;
+              try {
+                await M.saveCustomer({ id: c.id, aliases: (c.aliases || []).concat([said]) });
+                toast('تذكّرت «' + said + '»', { kind: 'ok' });
+              } catch (e) { toast('تعذّر حفظ الاسم البديل', { kind: 'err' }); }
+            } : null,
+          });
         } catch (err) {
+          saving = false;
           ok.disabled = false;
           toast('تعذّر الحفظ: ' + err.message, { kind: 'err' });
         }
@@ -344,9 +346,10 @@ export function recSheet(prefill, opts) {
       let heard = false;
       const micUi = (on) => {
         if (!mic) return;
+        mic.disabled = false;
+        if (on) ok.disabled = true;
         if (opts.hold) {
           opts.hold.button.classList.toggle('recording', on && !opts.hold.released);
-          if (on) ok.disabled = true;
         }
         mic.classList.toggle('on', on);
         mic.setAttribute('aria-label', on ? 'إيقاف التسجيل' : 'تكلّم');
@@ -359,29 +362,37 @@ export function recSheet(prefill, opts) {
       };
       // ما يُسمع يبقى في الحقل حتى «تأكيد» (النتيجة النهائية الفارغة لا تمسح ما سُمع)
       const setHeard = (t) => {
-        if (!t || !t.trim()) return;
+        t = cleanTranscript(t);
+        if (!t) return;
         heard = true;
         inp.value = t;
         st.pick = null; st.option = null;
         draw();
-        if (opts.hold) ok.disabled = true;
+        ok.disabled = true;
       };
-      const startVoice = () => {
+      const startVoice = (hold) => {
+        if (saving) return;
         heard = false;
         inp.blur();
         micUi(true);
         haptic(opts.hold ? 'medium' : 'light');
         return V.start({
+            hold: !!hold,
+            hints: V.isNative() ? voiceHints(M.recentCustomers(5)) : '',
+            onState(state) {
+              if (state !== 'processing') return;
+              micUi(false);
+              mic.disabled = true;
+              ok.disabled = true;
+              card.className = 'rec-card listen';
+              card.textContent = 'جارٍ تحليل الكلام على هاتفك…';
+            },
             onPartial: setHeard,
             onFinal: setHeard,
             onLevel(l) { if (mic) mic.style.setProperty('--lvl', l.toFixed(2)); },
             onError(msg, code) {
               if (heard && inp.value.trim() && (code === 6 || code === 7)) return;
               toast(msg, { kind: 'err' });
-              if ((code === 2 || code === 1 || code === 'network') && !lsGet(VOICE_TIP)) {
-                lsSet(VOICE_TIP, '1');
-                setTimeout(() => toast('للعمل بلا إنترنت: الإعدادات ← «الصوت بلا إنترنت» ← نزّل العربية', { ms: 9000, icon: 'info', onTap: () => { location.hash = '#/settings'; } }), 600);
-              }
             },
             onEnd() {
               micUi(false);
@@ -398,7 +409,7 @@ export function recSheet(prefill, opts) {
         mic.addEventListener('pointerdown', (e) => {
           downAt = Date.now(); held = false;
           if (V.listening()) return;
-          timer = setTimeout(() => { held = true; startVoice(); }, 380);
+          timer = setTimeout(() => { held = true; startVoice(true); }, 380);
           e.preventDefault();
         });
         const up = () => {
@@ -414,7 +425,7 @@ export function recSheet(prefill, opts) {
         mic.addEventListener('click', (e) => e.preventDefault());
       }
       if (opts.voice && V.supported()) {
-        startVoice();
+        startVoice(opts.hold);
         if (opts.hold) {
           card.className = 'rec-card listen';
           card.innerHTML = '<div class="listen-t"><span class="pulse"></span>تكلّم الآن… واترك الزر حين تنتهي</div>';
@@ -428,7 +439,7 @@ export function recSheet(prefill, opts) {
       } else V.prepare();
 
       inp.addEventListener('input', () => {
-        if (opts.hold && V.listening()) { V.cancel(); micUi(false); }
+        if (V.listening()) { V.cancel(); micUi(false); }
         st.pick = null; st.option = null; st.payMode = null; st.facPick = null; draw();
       });
       inp.addEventListener('keydown', (e) => {
@@ -444,10 +455,10 @@ export function recSheet(prefill, opts) {
       });
       ok.addEventListener('click', confirm);
       el.addEventListener('click', async (e) => {
-        const t = e.target.closest('[data-fill],[data-pick],[data-pick-new],[data-unpick],[data-opt],[data-paymode],[data-open],[data-fac],[data-alias],[data-noalias],[data-href]');
-        if (!t) return;
+        const t = e.target.closest('[data-fill],[data-pick],[data-pick-new],[data-unpick],[data-opt],[data-paymode],[data-open],[data-fac],[data-href]');
+        if (!t || saving || V.listening()) return;
         if (t.hasAttribute('data-href')) { sheet.close('nav'); return; }
-        if (t.hasAttribute('data-fill')) { inp.value = t.getAttribute('data-fill'); st.pick = null; draw(); inp.focus(); return; }
+        if (t.hasAttribute('data-fill')) { inp.value = t.getAttribute('data-fill'); st.pick = null; draw(); return; }
         if (t.hasAttribute('data-pick')) st.pick = { id: t.getAttribute('data-pick'), said: t.getAttribute('data-said') || (st.r && st.r.customer && st.r.customer.kind === 'fuzzy' ? st.r.customer.said : '') };
         else if (t.hasAttribute('data-pick-new')) st.pick = { name: t.getAttribute('data-pick-new') };
         else if (t.hasAttribute('data-unpick')) st.pick = null;
@@ -458,18 +469,10 @@ export function recSheet(prefill, opts) {
           const curMode = st.payMode || (st.r && st.r.payMode) || 'full';
           st.payMode = curMode === 'debt' ? 'full' : 'debt';
         } else if (t.hasAttribute('data-open')) { openDetailed(); return; }
-        else if (t.hasAttribute('data-alias')) {
-          const c = M.cust(t.getAttribute('data-alias'));
-          const aliases = (c.aliases || []).concat([t.getAttribute('data-said')]);
-          await M.saveCustomer({ id: c.id, aliases });
-          pctx = M.parseCtx();
-          toast('تذكّرت: ' + t.getAttribute('data-said') + ' = ' + c.name, { kind: 'ok' });
-          draw(); return;
-        } else if (t.hasAttribute('data-noalias')) { draw(); return; }
         haptic('light');
         draw();
       });
-      if (!(opts.voice && V.supported())) { draw(); setTimeout(() => inp.focus(), 60); }
+      if (!(opts.voice && V.supported())) draw();
     },
     onClose() {
       if (opts.hold) {

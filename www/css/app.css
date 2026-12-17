@@ -796,9 +796,6 @@ textarea.input { min-height: 84px; padding-top: 10px; line-height: 1.6; resize: 
 .rec-bar .mic { padding: 8px; margin: -8px -2px -8px -8px; border-radius: 50%; }
 
 /* إخفاء المبالغ */
-html.hide-amt .amt, html.hide-amt .amt-list .me b, html.hide-amt .amt-row .ce b { color: transparent !important; text-shadow: 0 0 11px var(--ink); }
-html.hide-amt .hero .amt { text-shadow: 0 0 12px #fff; }
-html.hide-amt .amt small { color: transparent; }
 
 /* القفل */
 #lock { display: none; }
@@ -982,9 +979,44 @@ html.rec-open #tabs { z-index: 61; pointer-events: none; }
   border-top-color: var(--red); border-right-color: var(--red);
   animation: spin .95s linear infinite;
 }
-.voice-loading > i { width: 35%; animation: voice-scan 1.25s ease-in-out infinite alternate; }
-@keyframes voice-scan { to { transform: translateX(-186%); } }
 @media (prefers-reduced-motion: reduce) {
   .sheet.rec-floating { transition: none; }
-  .tab-rec.recording .rec-dot::after, .voice-loading > i { animation: none; }
+  .tab-rec.recording .rec-dot::after { animation: none; }
 }
+
+/* اختيار الزبون، الملف الشخصي والدخول */
+html.hide-amt .amt { letter-spacing: 2px; }
+.pick-open { display: flex; align-items: center; text-align: right; color: var(--ink2); }
+.pick-open span { flex: 1; margin: 0 10px; }
+.pick-open .ic { color: var(--primary); }
+.customer-picker .sheet-b { padding-top: 0; min-height: 32vh; }
+.pick-search { position: sticky; top: 0; z-index: 1; background: var(--surface); padding: 8px 0; }
+.profile-card, .login-hero {
+  position: relative; overflow: hidden; isolation: isolate; border-radius: 22px; color: white;
+  background: radial-gradient(circle at 0 100%, #19a77b 0%, transparent 52%), linear-gradient(115deg, #047556, #054837);
+  box-shadow: 0 6px 18px rgba(5, 78, 59, .15);
+}
+.profile-card::before, .login-hero::before {
+  content: ""; position: absolute; z-index: -1; border-radius: 50%; width: 146px; height: 146px;
+  bottom: -102px; left: -58px; border: 1px solid rgba(255,255,255,.18);
+  box-shadow: 0 0 0 23px rgba(255,255,255,.06), 0 0 0 48px rgba(255,255,255,.04), 0 0 0 76px rgba(255,255,255,.03);
+}
+.profile-card { width: 100%; display: flex; align-items: center; text-align: right; padding: 21px 19px; margin-bottom: 16px; }
+.portrait { display: flex; align-items: center; justify-content: center; position: relative; flex-shrink: 0; width: 42px; height: 42px; overflow: hidden; border-radius: 50%; background: #f1e8d9; margin-left: 12px; }
+.portrait img { position: absolute; width: 315%; max-width: none; height: auto; left: -147%; top: -21%; }
+.portrait.initials { color: #fff; font-weight: 800; }
+.profile-card .portrait { width: 76px; height: 76px; margin-left: 18px; font-size: 1.4rem; box-shadow: 0 0 0 3px #e8fff7, 0 0 0 7px rgba(255,255,255,.12); }
+.profile-name { min-width: 0; overflow-wrap: break-word; }
+.profile-name b { display: block; font-size: 1.23rem; font-weight: 800; }
+.profile-name span { display: inline-block; font-size: .85rem; margin-top: 5px; padding: 2px 14px; background: rgba(255,255,255,.14); border-radius: 20px; }
+.entrance { max-width: 450px; margin: 0 auto; }
+.login-hero { text-align: center; padding: 26px 14px 44px; }
+.login-mark { display: flex; align-items: center; justify-content: center; margin: 0 auto 10px; width: 60px; height: 60px; border-radius: 20px; color: #047857; background: #f1fff8; }
+.login-mark .ic { width: 36px; height: 36px; }
+.login-hero h2 { font-size: 1.5rem; }
+.login-hero p { margin-top: 4px; font-size: .92rem; color: #d4faea; }
+.entrance .card { position: relative; margin: 0 8px; padding: 20px; border-radius: 20px; }
+.entrance .login-hero + .card { margin-top: -24px; }
+.entrance .login-hero + .note { margin-top: 10px; }
+.login-preview { border: 0; padding: 0; margin: 0; min-width: 0; }
+.entrance .login-hint { margin-bottom: 14px; }

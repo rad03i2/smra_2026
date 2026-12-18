@@ -72,7 +72,7 @@ let chanReady = false;
 async function channels(ln) {
   if (chanReady || !ln.createChannel) return;
   for (const id of OLD_CHANNELS) { try { await ln.deleteChannel({ id }); } catch (e) { /* لا شيء */ } }
-  await ln.createChannel({ id: CHANNEL, name: 'تنبيهات وكيل الغاز', description: 'التذكيرات والملخص اليومي وتنبيهات المخزون', importance: 4, visibility: 1, sound: 'gas_notify.wav', vibration: true, lights: true, lightColor: '#10b981' });
+  await ln.createChannel({ id: CHANNEL, name: 'تنبيهات وكيل الغاز', description: 'التذكيرات والملخص اليومي وتنبيهات المخزون', importance: 4, visibility: 1, sound: 'gas_notify.wav', vibration: true, lights: true, lightColor: '#FFAE20' });
   await ln.createChannel({ id: QUIET, name: 'اقتراحات هادئة', description: 'من يحتاج غازًا اليوم وتذكير الجرد', importance: 2, visibility: 1, vibration: false });
   chanReady = true;
 }
@@ -100,7 +100,7 @@ export async function reschedule() {
           notifications: list.slice(0, 300).map((n) => ({
             id: n.id, title: n.title, body: n.body, largeBody: n.body,
             schedule: { at: new Date(n.at), allowWhileIdle: true },
-            channelId: n.quiet ? QUIET : CHANNEL, smallIcon: 'ic_stat_gas', iconColor: '#059669',
+            channelId: n.quiet ? QUIET : CHANNEL, smallIcon: 'ic_stat_gas', iconColor: '#FFAE20',
             extra: { route: n.route, kind: n.kind },
           })),
         });
@@ -133,7 +133,7 @@ export async function activityLog(log) {
     await ln.schedule({ notifications:[{
       id: 100000 + ((hash >>> 0) % 2000000000),
       title: 'وكيل الغاز' + (log.by ? ' · ' + log.by : ''),
-      body: log.text, channelId: CHANNEL, smallIcon:'ic_stat_gas', iconColor:'#059669',
+      body: log.text, channelId: CHANNEL, smallIcon:'ic_stat_gas', iconColor:'#FFAE20',
       extra:{kind:'activity',route:'#/log'}
     }] });
   } catch(e) { status.error = e.message || String(e); }
@@ -212,7 +212,7 @@ export async function test() {
   const ok = await ensurePermission(true);
   if (!ok) return 'الإشعارات غير مسموحة — فعّلها من إعدادات الهاتف';
   await channels(ln);
-  await ln.schedule({ notifications: [{ id: 8999, title: 'وكيل الغاز', body: 'تجربة الإشعار والصوت ✓ (بعد 5 ثوانٍ)', schedule: { at: new Date(Date.now() + 5000), allowWhileIdle: true }, channelId: CHANNEL, smallIcon: 'ic_stat_gas', iconColor: '#059669', extra: { route: '#/notify' } }] });
+  await ln.schedule({ notifications: [{ id: 8999, title: 'وكيل الغاز', body: 'تجربة الإشعار والصوت ✓ (بعد 5 ثوانٍ)', schedule: { at: new Date(Date.now() + 5000), allowWhileIdle: true }, channelId: CHANNEL, smallIcon: 'ic_stat_gas', iconColor: '#FFAE20', extra: { route: '#/notify' } }] });
   return 'سيصل إشعار تجريبي بعد 5 ثوانٍ — أغلق التطبيق لتراه في الشريط';
 }
 

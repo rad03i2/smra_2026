@@ -3,7 +3,7 @@
   "appName": "وكيل الغاز",
   "webDir": "www",
   "android": {
-    "backgroundColor": "#065f46",
+    "backgroundColor": "#FFAE20",
     "allowMixedContent": false,
     "captureInput": false,
     "webContentsDebuggingEnabled": false
@@ -11,7 +11,7 @@
   "plugins": {
     "LocalNotifications": {
       "smallIcon": "ic_stat_gas",
-      "iconColor": "#059669",
+      "iconColor": "#FFAE20",
       "sound": "gas_notify.wav"
     }
   }

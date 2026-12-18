@@ -7,31 +7,31 @@ function xml(path, data) {
   writeFileSync(join(res,path+'.xml'),'<?xml version="1.0" encoding="utf-8"?>\n'+data+'\n');
 }
 const ns='xmlns:android="http://schemas.android.com/apk/res/android"';
-for (const [key,color,radius] of [['panel','#053F35',23],['tile','#175548',14],['gold','#FFB324',14]]) {
+for (const [key,color,radius] of [['panel','#FFAE20',23],['tile','#FFE5AE',14],['action','#003F34',14]]) {
   xml('drawable/gas_widget_'+key,`<shape ${ns} android:shape="rectangle"><solid android:color="${color}"/><corners android:radius="${radius}dp"/></shape>`);
 }
 const size=(w,h)=>`android:layout_width="${w}" android:layout_height="${h}"`;
 const row=(body,h='wrap_content',attrs='')=>`<LinearLayout ${size('match_parent',h)} android:orientation="horizontal" android:gravity="center_vertical" ${attrs}>${body}</LinearLayout>`;
 const text=(id,label,sp,color,attrs='',w='wrap_content',h='wrap_content')=>
   `<TextView android:id="@+id/gw_${id}" ${size(w,h)} android:text="${label}" android:textSize="${sp}sp" android:textColor="${color}" android:maxLines="1" android:ellipsize="end" android:gravity="center" ${attrs}/>`;
-const flex='android:layout_weight="1"', bold='android:textStyle="bold"', ivory='#FFFFFF', mint='#B7DFD1';
-const action=(key,label,accent=false)=>text(key,label,14,accent?'#003F34':ivory,
-  `${flex} ${bold} android:background="@drawable/gas_widget_${accent?'gold':'tile'}" android:layout_margin="2dp"`,'0dp','match_parent');
+const flex='android:layout_weight="1"', bold='android:textStyle="bold"', ink='#003F34', secondary='#343C2C';
+const action=(key,label,accent=false)=>text(key,label,14,accent?'#FFB928':ink,
+  `${flex} ${bold} android:background="@drawable/gas_widget_${accent?'action':'tile'}" android:layout_margin="2dp"`,'0dp','match_parent');
 const buttons=row(action('record','سجّل',true)+action('ask','اسأل')+action('sale','بيع')+action('pay','تسديد'),'42dp');
 const header=(compact)=>row(`<ImageView ${size('25dp','25dp')} android:src="@mipmap/ic_launcher" android:contentDescription="وكيل الغاز"/>`+
-  text('title','وكيل الغاز',compact?12:15,ivory,bold+' android:layout_marginStart="5dp"')+
-  (compact?'':text('stamp','',11,mint,flex,'0dp')),'27dp');
+  text('title','وكيل الغاز',compact?12:15,ink,bold+' android:layout_marginStart="5dp"')+
+  (compact?'':text('stamp','',11,secondary,flex,'0dp')),'27dp');
 const stat=(key,label)=>`<LinearLayout ${size('0dp','match_parent')} ${flex} android:orientation="vertical" android:gravity="center">`+
-  text(key,'—',20,ivory,bold+' android:autoSizeTextType="uniform" android:autoSizeMinTextSize="10sp" android:autoSizeMaxTextSize="20sp"','match_parent','25dp')+
-  text(key+'_lbl',label,12,mint,'android:includeFontPadding="false"')+'</LinearLayout>';
+  text(key,'—',20,ink,bold+' android:autoSizeTextType="uniform" android:autoSizeMinTextSize="10sp" android:autoSizeMaxTextSize="20sp"','match_parent','25dp')+
+  text(key+'_lbl',label,12,secondary,'android:includeFontPadding="false"')+'</LinearLayout>';
 const stock=stat('full','ممتلئ')+stat('empty','قشر');
 const providers=[
-  ['Stock','المخزون',2,2,header(true)+row(stock,'0dp',flex)+text('stamp','',10,mint,'','match_parent','17dp')],
+  ['Stock','المخزون',2,2,header(true)+row(stock,'0dp',flex)+text('stamp','',10,secondary,'','match_parent','17dp')],
   ['Day','موجز اليوم',4,2,header(false)+row(stock+stat('sold','بيع اليوم'),'0dp',flex)+buttons],
   ['Ledger','لوحة الوكيل',4,4,header(false)+row(stock+stat('sold','بيع اليوم'),'0dp','android:layout_weight="2.4"')+
     row(stat('cash','نقد اليوم · د.ع')+stat('debt','الديون · د.ع'),'0dp','android:layout_weight="2.4" android:background="@drawable/gas_widget_tile"')+
-    text('recent','آخر الحركات',13,'#FFBF41',bold+' android:layout_marginTop="6dp"','match_parent')+
-    [0,1,2].map(i=>text('entry'+i,'',13,ivory,flex,'match_parent','0dp')).join('')+buttons],
+    text('recent','آخر الحركات',13,ink,bold+' android:layout_marginTop="6dp"','match_parent')+
+    [0,1,2].map(i=>text('entry'+i,'',13,ink,flex,'match_parent','0dp')).join('')+buttons],
   ['Quick','سجّل واسأل',2,1,row(action('record','سجّل',true)+action('ask','اسأل'),'match_parent')]
 ];
 // android.widget.Space is not supported by RemoteViews. Use only TextView, ImageView and LinearLayout.

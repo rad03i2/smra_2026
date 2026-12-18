@@ -360,7 +360,7 @@ function stock() {
     '</div>' +
     '<div class="card" style="margin-top:12px"><div style="display:flex;align-items:center;justify-content:space-between">' +
     `<b>كل القناني التي أملكها</b><b class="num" style="font-size:1.3rem">${fmtNum(Math.max(0,x.owned))}</b></div>` +
-    `<div class="bar4"><i style="width:${w(x.F)};background:var(--green)"></i><i style="width:${w(x.E)};background:var(--gray)"></i>` +
+    `<div class="bar4"><i style="width:${w(x.F)};background:var(--primary)"></i><i style="width:${w(x.E)};background:var(--gray)"></i>` +
     `<i style="width:${w(x.AF)};background:var(--amber)"></i><i style="width:${w(x.H)};background:var(--blue)"></i></div>` +
     '<p class="faint" style="font-size:.82rem;margin-top:8px">هذا الرقم ثابت إلا عند الشراء أو التلف أو الجرد.' +
     ` ${lastCount ? 'آخر جرد ' + esc(relDays(lastCount)) + '.' : 'لم تُجرِ جردًا بعد.'}</p></div>` +

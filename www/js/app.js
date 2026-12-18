@@ -261,9 +261,9 @@ function applyTheme() {
   html.setAttribute('data-fs', String(s.fs || 1));
   html.classList.toggle('hide-amt', !!s.hideAmounts);
   const meta = document.querySelector('meta[name=theme-color]');
-  if (meta) meta.setAttribute('content', '#065f46');
+  if (meta) meta.setAttribute('content', '#FFAE20');
   if (Plugins.Droid) {
-    Plugins.Droid.setBars({ status: '#065f46', nav: t === 'dark' ? '#121c18' : '#ffffff', lightNav: t !== 'dark' }).catch(() => {});
+    Plugins.Droid.setBars({ status: '#FFAE20', nav: t === 'dark' ? '#201F1B' : '#ffffff', lightNav: t !== 'dark' }).catch(() => {});
   }
   schedule(true);
 }

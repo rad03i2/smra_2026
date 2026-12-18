@@ -45,7 +45,7 @@ function fitText(ctx, text, maxW) {
   return t + '…';
 }
 
-function layout(ctx, blocks, W, pad) {
+function layout(ctx, blocks, W, pad, color) {
   const inner = W - pad * 2;
   let y = pad;
   const ops = [];
@@ -58,6 +58,7 @@ function layout(ctx, blocks, W, pad) {
       font(ctx, b.t === 'big' ? (b.size || 34) : size, b.weight || (b.t === 'big' ? 800 : 400));
       const bl = Math.round((b.t === 'big' ? (b.size || 34) : size) * 1.5);
       wrap(ctx, b.text, inner).forEach((ln) => {
+        if (color && b.t === 'big') ops.push({ t: 'band', y, h: bl, total: true });
         ops.push({ t: 'txt', text: ln, x: b.t === 'text' && b.align !== 'center' ? W - pad : W / 2, y: y + bl * 0.72, align: b.t === 'text' && b.align !== 'center' ? 'right' : 'center', size: b.t === 'big' ? (b.size || 34) : size, weight: b.weight || (b.t === 'big' ? 800 : 400) });
         y += bl;
       });
@@ -67,6 +68,7 @@ function layout(ctx, blocks, W, pad) {
       font(ctx, size, b.weight || 400);
       const vw = ctx.measureText(String(b.v)).width;
       const k = fitText(ctx, b.k, Math.max(40, inner - vw - 12));
+      if (color && b.weight === 800) ops.push({ t: 'band', y, h: lh, total: true });
       ops.push({ t: 'txt', text: k, x: W - pad, y: y + lh * 0.7, align: 'right', size, weight: b.kw || 400 });
       ops.push({ t: 'txt', text: String(b.v), x: pad, y: y + lh * 0.7, align: 'left', size, weight: b.weight || 400 });
       y += lh;
@@ -77,7 +79,8 @@ function layout(ctx, blocks, W, pad) {
       const xs = [];
       let x = W - pad;
       b.cols.forEach((c) => { const w = Math.round(inner * c.w); xs.push({ r: x, l: x - w, w, align: c.align || 'right' }); x -= w; });
-      const row = (cells, weight, bg) => {
+      const row = (cells, weight, bg, stripe) => {
+        if (color && (bg || stripe)) ops.push({ t: 'band', y, h: lh, head: bg });
         if (bg) ops.push({ t: 'rule', y: y + lh - 2 });
         cells.forEach((cell, i) => {
           const c = xs[i];
@@ -88,7 +91,7 @@ function layout(ctx, blocks, W, pad) {
         y += lh;
       };
       if (b.head) row(b.head, 600, true);
-      b.rows.forEach((r) => row(r, 400));
+      b.rows.forEach((r, i) => row(r, 400, false, i % 2));
     }
   });
   return { ops, h: Math.ceil(y + pad) };
@@ -103,24 +106,43 @@ export function render(blocks, opts) {
   const cv = document.createElement('canvas');
   cv.setAttribute('dir', 'rtl');
   let ctx = cv.getContext('2d');
-  const L = layout(ctx, blocks, W, pad);
+  // الطباعة الحرارية تستدعي render مباشرة، وتبقى أحادية اللون افتراضيًا.
+  const color = opts.color === true;
+  const L = layout(ctx, blocks, W, pad, color);
   cv.width = W * sc;
   cv.height = L.h * sc;
   ctx = cv.getContext('2d');
   ctx.scale(sc, sc);
   ctx.fillStyle = '#fff';
   ctx.fillRect(0, 0, W, L.h);
-  ctx.fillStyle = '#000';
+  const orange = '#FFAE20', ink = '#003F34';
+  if (color) {
+    const headerEnd = L.ops.find((o) => o.t === 'sep' && !o.dash);
+    ctx.fillStyle = orange;
+    ctx.fillRect(0, 0, W, headerEnd ? headerEnd.y : 4);
+    ctx.fillRect(0, L.h - 4, W, 4);
+  }
+  ctx.fillStyle = color ? ink : '#000';
   ctx.strokeStyle = '#000';
   try { ctx.direction = 'rtl'; } catch (e) { /* قديم */ }
   ctx.textBaseline = 'alphabetic';
   L.ops.forEach((o) => {
-    if (o.t === 'sep') {
+    if (o.t === 'band') {
+      ctx.fillStyle = o.total ? '#FFE5AE' : (o.head ? '#FFF0D4' : '#FFFAF1');
+      ctx.fillRect(0, o.y, W, o.h);
+      if (o.total) {
+        ctx.fillStyle = orange;
+        ctx.fillRect(W - 4, o.y, 4, o.h);
+      }
+      ctx.fillStyle = ink;
+    } else if (o.t === 'sep') {
+      if (color) ctx.strokeStyle = o.dash ? '#D7C29D' : orange;
       ctx.lineWidth = 2;
       if (o.dash && ctx.setLineDash) ctx.setLineDash([6, 4]);
       ctx.beginPath(); ctx.moveTo(pad, o.y); ctx.lineTo(W - pad, o.y); ctx.stroke();
       if (ctx.setLineDash) ctx.setLineDash([]);
     } else if (o.t === 'rule') {
+      if (color) ctx.strokeStyle = orange;
       ctx.lineWidth = 1.5;
       ctx.beginPath(); ctx.moveTo(pad, o.y); ctx.lineTo(W - pad, o.y); ctx.stroke();
     } else {
@@ -298,7 +320,7 @@ export function statementBlocks(custId, period) {
 /** صورة للعرض/المشاركة (دقة مضاعفة) وصورة للطباعة (نقاط الطابعة) */
 export async function draw(spec, forPrint) {
   await fontsReady();
-  return render(spec.blocks, { scale: forPrint ? 1 : 2 });
+  return render(spec.blocks, { scale: forPrint ? 1 : 2, color: !forPrint });
 }
 
 export function canvasB64(cv) {

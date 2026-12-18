@@ -57,10 +57,11 @@ const ownerName = 'أبو سمرة الجبوري';
 function portrait(u) {
   if (!u || u.role === 'manager') return '<span class="portrait"><img src="img/manager.webp" alt=""></span>';
   const id = String(u.id || u.username || u.display);
+  const tones = ['#003F34', '#884100', '#76512A', '#11584C', '#A34708', '#39473F'];
   let hue = 17;
   for (let i = 0; i < id.length; i++) hue = (hue * 31 + id.charCodeAt(i)) % 360;
   const initials = (u.display || u.username || 'م').trim().split(/\s+/).slice(0, 2).map((w) => w[0]).join(' ');
-  return `<span class="portrait initials" style="background:hsl(${hue},52%,32%)">${esc(initials)}</span>`;
+  return `<span class="portrait initials" style="background:${tones[hue % tones.length]}">${esc(initials)}</span>`;
 }
 export function profileCard(u) {
   const manager = !u || u.role === 'manager';

@@ -1,41 +1,28 @@
-// يولّد أيقونة التطبيق (Adaptive + Legacy + Monochrome) ومعاينتها من رموز مكتبات مفتوحة.
-// المصادر: Material Symbols propane_tank (Apache-2.0) + Tabler flame filled (MIT).
-// الناتج: branding/icon-fg.svg, icon-bg.svg, icon.svg + branding/android/res/** (ينسخها patch-android.sh)
-// تشغيل: npm run app-icon
-import { readFileSync, writeFileSync, mkdirSync } from 'node:fs';
+// «وكيل الغاز» — طوق عراقي مفتوح وصمّام وفتحتا قاعدة، مع خطّي الحركة.
+// Geometry is authored once, in adaptive-icon coordinates. Notification details are optically enlarged.
+import { writeFileSync, mkdirSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import sharp from 'sharp';
-
+import { createRequire } from 'node:module';
+const sharp = createRequire(import.meta.url)('sharp');
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
-const nm = (p) => readFileSync(join(root, 'node_modules', p), 'utf8');
-const pathsOf = (svg) => [...svg.matchAll(/<path[^>]*\sd="([^"]+)"/g)].map((m) => m[1]).filter((d) => d !== 'M0 0h24v24H0z');
-
-const TANK = pathsOf(nm('@material-symbols/svg-400/outlined/propane_tank-fill.svg'));
-const FLAME = pathsOf(nm('@tabler/icons/icons/filled/flame.svg'));
-
-// كل الرسم في إحداثيات 108×108 (dp للأيقونة التكيفية). المنطقة الآمنة: دائرة قطرها 66 في المركز.
-// القنينة: عرض ~32.6 × ارتفاع ~40.8، أعلاها عند y=40. اللهب: ارتفاع ~15 فوق الصمام بفراغ صغير.
-const S = 0.051;
-const TANK_TOP = 40;
-const tankT = `translate(${(54 - 480 * S).toFixed(3)} ${(TANK_TOP + 880 * S).toFixed(3)}) scale(${S})`;
-const FS = 0.66; // اللهب: مربع 24 ← ~15.8
-const flameT = `translate(${(54 - 12 * FS).toFixed(3)} ${(TANK_TOP - 0.8 - 23.4 * FS).toFixed(3)}) scale(${FS})`;
-
-function glyph({ tank = '#ffffff', flame = '#fbbf24' } = {}) {
-  return `<g transform="${tankT}" fill="${tank}">${TANK.map((d) => `<path d="${d}"/>`).join('')}</g>` +
-    `<g transform="${flameT}" fill="${flame}">${FLAME.map((d) => `<path d="${d}"/>`).join('')}</g>`;
+const brandGreen = '#003F34';
+function glyph({color=brandGreen,small=false}={}) {
+  const cap = small ?
+    'M46 41V28Q46 27 48 27H68Q70 27 70 29V41L64 39V31H52V39Z' :
+    'M46 41V34H47.6V31.2H46V28.7Q46 27 48 27H68Q70 27 70 28.7V31.2H68.4V34H70V41L64 39V30H52V39Z';
+  const valve = small ? 'M56 39V34H60V39Z' : 'M56.4 38V35.3H55.5V33.4H56.4V32H59.6V33.4H60.5V35.3H59.6V38Z';
+  const body = 'M42 53V48C42 40 48.5 36 58 36C67.5 36 74 40 74 48V68Q74 72 71.8 75Q74 76 74 79V79.5Q74 81 72 81H44Q42 81 42 79.5V79Q42 76 44.2 75Q42 72 42 69L28 67.6L50 65.6L52.4 62.6H42L26.7 60.7L55.7 58.5L59.7 53Z';
+  const foot = small ? 'M49 75H67V78H49Z' :
+    'M47 77.5a1.65 1.65 0 1 0 3.3 0a1.65 1.65 0 1 0 -3.3 0M65.7 77.5a1.65 1.65 0 1 0 3.3 0a1.65 1.65 0 1 0 -3.3 0';
+  return `<g transform="translate(54 54) scale(.94) translate(-45.36 -54) skewX(-9.09)" fill="${color}"><path d="${cap}"/><path d="${valve}"/><path fill-rule="evenodd" d="${body}${foot}"/></g>`;
 }
-const BG_DEFS = `<defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1">` +
-  `<stop offset="0" stop-color="#065f46"/><stop offset=".55" stop-color="#059669"/><stop offset="1" stop-color="#10b981"/>` +
-  `</linearGradient><radialGradient id="h" cx=".3" cy=".2" r=".8"><stop offset="0" stop-color="#ffffff" stop-opacity=".16"/>` +
-  `<stop offset="1" stop-color="#ffffff" stop-opacity="0"/></radialGradient></defs>`;
-const bgRect = `<rect width="108" height="108" fill="url(#g)"/><rect width="108" height="108" fill="url(#h)"/>`;
-
+const BG_DEFS='<defs><linearGradient id="g" x1="0" y1="0" x2=".7" y2="1"><stop stop-color="#FFB928"/><stop offset="1" stop-color="#FFA318"/></linearGradient></defs>';
+const bgRect='<rect width="108" height="108" fill="url(#g)"/>';
 const svg = (body, defs = '') => `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 108 108" width="108" height="108">${defs}${body}</svg>`;
 const fgSvg = svg(glyph());
 const bgSvg = svg(bgRect, BG_DEFS);
-const monoSvg = svg(glyph({ tank: '#ffffff', flame: '#ffffff' }));
+const monoSvg = svg(glyph({ color: '#fff' }));
 const fullSvg = svg(bgRect + glyph(), BG_DEFS);
 
 const brand = join(root, 'branding');
@@ -56,6 +43,10 @@ const res = join(brand, 'android/res');
 for (const [d, k] of Object.entries(DENS)) {
   const dir = join(res, `mipmap-${d}`);
   mkdirSync(dir, { recursive: true });
+  const statDir = join(root, 'native/res', 'drawable-'+d);
+  mkdirSync(statDir,{recursive:true});
+  const sym = svg('<g transform="translate(54 54) scale(1.76) translate(-54 -54)">'+glyph({color:'#fff',small:true})+'</g>');
+  writeFileSync(join(statDir,'ic_stat_gas.png'),await png(sym, Math.round(24*k)));
   const L = Math.round(48 * k), A = Math.round(108 * k);
   writeFileSync(join(dir, 'ic_launcher.png'), await sharp(Buffer.from(legacySvg('square')), { density: 72 * L / 72 * 1.2 }).resize(L, L).png().toBuffer());
   writeFileSync(join(dir, 'ic_launcher_round.png'), await sharp(Buffer.from(legacySvg('round')), { density: 72 * L / 72 * 1.2 }).resize(L, L).png().toBuffer());

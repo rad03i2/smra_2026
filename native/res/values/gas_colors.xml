@@ -3,4 +3,5 @@
     <color name="gas_dark">#065f46</color>
     <color name="gas_primary">#059669</color>
     <color name="gas_light">#10b981</color>
+    <color name="gas_launch">#FFAE20</color>
 </resources>

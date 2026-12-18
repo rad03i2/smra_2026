@@ -27,6 +27,7 @@ rm -f "$RES/drawable-v24/ic_launcher_foreground.xml" "$RES/drawable/ic_launcher_
 rm -f "$RES"/drawable*/splash.png
 cp -R "$ROOT/branding/android/res/." "$RES/"
 cp -R "$ROOT/native/res/." "$RES/"
+node "$ROOT/scripts/widget-res.mjs" "$RES" "$APP/src/main/AndroidManifest.xml"
 
 # صوت قناة الإشعارات: www/sounds/notify.wav ← res/raw/gas_notify.wav
 if [ -f "$ROOT/www/sounds/notify.wav" ]; then

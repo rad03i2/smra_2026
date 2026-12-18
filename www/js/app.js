@@ -27,7 +27,8 @@ import * as V from './voice.js';
 import * as RC from './receipt.js';
 import * as S3 from './sheets3.js';
 import { bindRecButton } from './rec.js';
-import { bindAssistantLifecycle, closeAssistant } from './assistant.js';
+import { bindWidgets } from './widgets.js';
+import { bindAssistantLifecycle, closeAssistant, startAssistant } from './assistant.js';
 
 Object.keys(ROUTES2).forEach((k) => { ROUTES[k] = ROUTES2[k]; });
 Object.keys(ROUTES3).forEach((k) => { ROUTES[k] = ROUTES3[k]; });
@@ -320,6 +321,7 @@ async function boot() {
   applyTheme();
   if (rafId) { cancelAnimationFrame(rafId); rafId = 0; hardQueued = false; }
   render();
+  if (isNative && Plugins.GasWidgets) bindWidgets(Plugins.GasWidgets, { ...ctx, topSheet:ui.topSheet }, startAssistant);
   // Let the native WebView paint the local content before optional startup work.
   requestAnimationFrame(() => requestAnimationFrame(() => {
     SY.start();

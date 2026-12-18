@@ -16,6 +16,7 @@ public class MainActivity extends BridgeActivity {
     public void onCreate(Bundle savedInstanceState) {
         registerPlugin(DroidPlugin.class);
         registerPlugin(VoicePlugin.class);
+        registerPlugin(AssistantSpeechPlugin.class);
         registerPlugin(PrinterPlugin.class);
         registerPlugin(ContactsPlugin.class);
         super.onCreate(savedInstanceState);

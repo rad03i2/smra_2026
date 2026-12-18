@@ -53,7 +53,7 @@ export function start(h) {
     active = a;
     if (!wired) wire();
     // لا await قبل البدء: الطلب يُرسل فورًا
-    return P.Voice.start({ id: a.id }).catch((e) => {
+    return P.Voice.start(h.preferOffline ? { id: a.id, preferOffline: true } : { id: a.id }).catch((e) => {
       if (active !== a) return;
       clearTimeout(a.stopTimer);
       active = null;

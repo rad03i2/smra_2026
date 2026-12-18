@@ -58,7 +58,8 @@ public class VoicePlugin extends Plugin {
     private void begin(PluginCall call) {
         try {
             if (SpeechRecognizer.isRecognitionAvailable(getContext())) {
-                listen(call.getString("id", ""), language, false);
+                boolean offline = Boolean.TRUE.equals(call.getBoolean("preferOffline", false));
+                listen(call.getString("id", ""), offline ? "ar-IQ" : language, false, offline);
                 call.resolve();
                 return;
             }
@@ -66,15 +67,16 @@ public class VoicePlugin extends Plugin {
         call.reject("تعذّر تشغيل خدمة التعرّف على الكلام. تحقّق من إعدادات الصوت في الهاتف.", "UNAVAILABLE");
     }
 
-    private void listen(String id, String lang, boolean retry) {
+    private void listen(String id, String lang, boolean retry, boolean preferOffline) {
         Intent intent = new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH);
         intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM);
         intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE, lang);
         intent.putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true);
+        if (preferOffline) intent.putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true);
         intent.putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1);
         intent.putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, getContext().getPackageName());
         intent.putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 1500);
-        Session s = new Session(id, lang, retry);
+        Session s = new Session(id, lang, retry, preferOffline);
         active = s;
         s.phone.setRecognitionListener(s);
         main.postDelayed(s.timeout, 30000);
@@ -105,16 +107,17 @@ public class VoicePlugin extends Plugin {
     private final class Session implements RecognitionListener {
         final SpeechRecognizer phone = SpeechRecognizer.createSpeechRecognizer(getContext());
         final String id, lang;
-        final boolean retry;
+        final boolean retry, preferOffline;
         final Runnable timeout = () -> onError(SpeechRecognizer.ERROR_SPEECH_TIMEOUT);
         String partial = "";
         boolean stopping;
         long lastLevel;
 
-        Session(String id, String lang, boolean retry) {
+        Session(String id, String lang, boolean retry, boolean preferOffline) {
             this.id = id;
             this.lang = lang;
             this.retry = retry;
+            this.preferOffline = preferOffline;
         }
 
         @Override public void onReadyForSpeech(Bundle b) {
@@ -146,7 +149,7 @@ public class VoicePlugin extends Plugin {
         }
 
         void finish(String t) {
-            language = lang;
+            if (!preferOffline) language = lang;
             close();
             emit(id, "final", "text", t);
             emit(id, "state", "state", "end");
@@ -169,7 +172,7 @@ public class VoicePlugin extends Plugin {
             // بعض خدمات الهاتف لا تدعم رمز العراق. نجرّب بديلًا عربيًا مرة واحدة فقط.
             if (!retry && !stopping && partial.isEmpty() && (code == 12 || code == 13)) {
                 try {
-                    listen(id, "ar-IQ".equals(lang) ? "ar-SA" : "ar-IQ", true);
+                    listen(id, "ar-IQ".equals(lang) ? "ar-SA" : "ar-IQ", true, preferOffline);
                     return;
                 } catch (RuntimeException e) { close(); }
             }

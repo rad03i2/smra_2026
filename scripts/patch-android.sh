@@ -59,6 +59,9 @@ if (!x.includes('<queries>')) {
 
     <application`);
 }
+if (!x.includes('android.intent.action.TTS_SERVICE')) {
+  x = x.replace('</queries>', '    <intent><action android:name="android.intent.action.TTS_SERVICE" /></intent>\n    </queries>');
+}
 fs.writeFileSync(f, x);
 NODE
 

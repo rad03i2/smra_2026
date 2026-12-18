@@ -27,6 +27,7 @@ import * as V from './voice.js';
 import * as RC from './receipt.js';
 import * as S3 from './sheets3.js';
 import { bindRecButton } from './rec.js';
+import { assistantButton, bindAssistantButton, closeAssistant } from './assistant.js';
 
 Object.keys(ROUTES2).forEach((k) => { ROUTES[k] = ROUTES2[k]; });
 Object.keys(ROUTES3).forEach((k) => { ROUTES[k] = ROUTES3[k]; });
@@ -153,7 +154,8 @@ function topbar(v, r) {
     (r.name === 'home' ? `<button class="tb-btn" data-act="hide-amt" aria-label="${store.getSettings().hideAmounts ? 'إظهار المبالغ' : 'إخفاء المبالغ'}">${icon(store.getSettings().hideAmounts ? 'eye-off' : 'eye')}</button>` : '') +
     `<button class="tb-btn" data-act="search" aria-label="بحث شامل">${icon('search')}</button>` +
     bellBtn();
-  const markup = `<div class="topbar">${v.bare ? '<span style="width:8px"></span>' : backBtn}<div class="title">${esc(v.title || '')}</div>${tools}</div>`;
+  const bot = !v.bare && !SY.loading() && !SY.gateRequired() && ROOTS.indexOf(r.name)>=0 ? assistantButton() : '';
+  const markup = `<div class="topbar">${v.bare ? '<span style="width:8px"></span>' : backBtn}<div class="title">${esc(v.title || '')}</div>${bot}${tools}</div>`;
   if (markup !== lastTop) { $('top').innerHTML = markup; lastTop = markup; }
 }
 
@@ -287,7 +289,7 @@ actions['nav-back'] = () => back();
 async function boot() {
   $('tabs').innerHTML = tabsHtml();
   ui.initUi();
-  initFx(); wireTapSounds(); bindRecButton(); V.prepare();
+  initFx(); wireTapSounds(); bindRecButton(); bindAssistantButton(); V.prepare();
   bindForms(ctx);
   await Promise.all([store.open(), ui.loadSprite()]);
   LK.initLock(ctx);
@@ -295,6 +297,7 @@ async function boot() {
     // A page of the initial download is not a complete ledger. Draw only when ready.
     if (SY.loading() && info && info.type !== 'sync' && info.type !== 'wipe') return;
     if (info && info.type === 'sync') {
+      if (SY.gateRequired() || SY.loading()) closeAssistant();
       if (SY.gateRequired() || SY.loading() || parseRoute().name === 'login' || $('tabs').querySelector('.tab-rec').disabled) { schedule(); return; }
     }
     schedule(true);

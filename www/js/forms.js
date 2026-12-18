@@ -6,6 +6,7 @@ import { haptic, sfx } from './fx.js';
 import * as store from './store.js';
 import * as M from './model.js';
 import { recSheet } from './rec.js';
+import { openAssistantVoiceSettings } from './assistant.js';
 import { saleSheet, moneySheet, emptySheet, facSheet, expenseSheet, stockSheet, detailSheet, checkSheet, alertsSheet } from './sheets.js';
 import { customerForm, confirmDeleteCustomer, regionForm, moveRegion, priceForm, factoryForm, orderForm, noteForm } from './editors.js';
 import { CUST_SORTS, LIVE } from './views.js';
@@ -44,6 +45,7 @@ export const actions = {
     toast('قريبًا — في المرحلة القادمة', { icon: 'clock' });
   },
   rec() { haptic('light'); recSheet(); },
+  'assistant-voices'() { openAssistantVoiceSettings(); },
 
   /* ---- تسجيل الحركات ---- */
   sale(el) { saleSheet({ customerId: cid(el) }); },

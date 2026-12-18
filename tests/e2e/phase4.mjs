@@ -80,7 +80,7 @@ export async function phase4(h) {
 
   await step('P4-3. «سجّل»: «أحمد أخذ 2 صناعية دين» ← نوع صناعية بسعرها', async () => {
     await nav(page, '#/');
-    await page.click('#tabs [data-act=rec]');
+    await page.evaluate(() => window.__app.actions.rec());
     await sheetOpen(page);
     await page.fill('[data-rec-input]', 'أحمد أخذ 2 صناعية دين');
     await page.waitForFunction(() => /صناعية/.test(document.querySelector('.sheet [data-rec-preview]').textContent) && /50,000/.test(document.querySelector('.sheet [data-rec-preview]').textContent));

@@ -261,7 +261,7 @@ export async function phase3(h) {
     await p.evaluate(FAKE_SR);
     await p.evaluate(() => window.__app.ctx.render());
     const ix0 = await p.evaluate(() => window.__app.M.ix().moves.length);
-    await p.click('#tabs [data-act=rec]');
+    await p.evaluate(() => window.__app.actions.rec());
     await sheetOpen(p);
     await p.waitForSelector('.sheet [data-mic]');
     await p.waitForTimeout(400);
@@ -283,7 +283,7 @@ export async function phase3(h) {
     const m = await p.evaluate(() => { const a = window.__app.M.ix().moves; return a[a.length - 1]; });
     assert.equal(m.kind, 'sale'); assert.equal(m.full, 2); assert.equal(m.paid, 20000);
     await sheetGone(p);
-    await p.click('#tabs .tab-rec');
+    await p.evaluate(() => window.__app.actions.rec());
     await sheetOpen(p);
     // الضغط المطوّل: اضغط وتكلّم (لا يسأل مرة أخرى)
     await p.evaluate(() => { window.__srText = 'علي رجع قشرتين'; });
@@ -339,13 +339,15 @@ export async function phase3(h) {
     assert.match(await p.textContent('.sheet [data-rec-preview]'), /كريم/);
     await p.click('.sheet [data-rec-ok]');
     await p.waitForFunction((n) => window.__app.M.ix().moves.length === n + 1, n0);
-    // نقرة عادية على الزر تفتح الشيت للكتابة (بلا تسجيل)
+    // نقرة عادية على الزر تفتح المساعد العائم وتبدأ المايك دون إظهار لوحة الكتابة.
     await sheetGone(p);
+    await p.evaluate(() => { window.__srText = 'شكد باقي على كريم'; window.__srEmptyFinal = false; });
     await p.click('#tabs [data-act=rec]');
-    await sheetOpen(p);
-    await p.waitForTimeout(300);
-    assert.equal(await p.evaluate(() => window.__srStarted), 1);
-    assert.equal(await p.locator('.rec-floating').count(), 0);
+    await p.waitForSelector('.assistant-sheet.in');
+    await p.waitForFunction(() => window.__srStarted === 2);
+    assert.equal(await p.locator('.assistant-sheet.rec-floating').count(), 1);
+    assert.equal(await p.locator('[data-as-entry]').isVisible(), false);
+    assert.equal(await p.locator('#top [data-assistant]').count(), 0);
     await p.keyboard.press('Escape');
     // شاشة «الصوت بلا إنترنت» في المتصفح
     await nav(p, '#/voice');

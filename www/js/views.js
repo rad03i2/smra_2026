@@ -162,7 +162,7 @@ function home() {
     `<div class="section">${sectionHead('إجراءات سريعة')}<div class="qa">` +
     qaBtn('sale', 'بيع', 'c-green', 'sale') + qaBtn('cash', 'تسديد', 'c-blue', 'payment') + qaBtn('debt', 'دين', 'c-red', 'debt') +
     qaBtn('recycle', 'قشر رجع', 'c-gray', 'empty') + qaBtn('truck-send', 'إرسال للمعمل', 'c-amber', 'fac-send') +
-    qaBtn('truck-recv', 'استلام من المعمل', 'c-green', 'fac-recv') + qaBtn('expense', 'مصروف', 'c-red', 'expense') + qaBtn('route', 'جولة اليوم', 'c-blue', 'go-route') +
+    qaBtn('truck-recv', 'استلام من المعمل', 'c-green', 'fac-recv') + '<button class="qa-btn" data-href="#/factories"><span class="qi c-amber">'+icon('factory')+'</span>المعامل</button>' + qaBtn('route', 'جولة اليوم', 'c-blue', 'go-route') +
     '</div></div></div><div class="col-b">' +
 
     `<div class="section">${sectionHead('اليوم', '<button class="link" data-act="today">التقرير</button>')}<div class="card today tap" data-act="today">` +
@@ -484,6 +484,7 @@ function settings(p, ctx) {
 
     `<div class="section">${sectionHead('«سجّل»')}<div class="list">` +
     moreItem('mic', 'c-green', 'الإدخال الصوتي', 'خدمة الهاتف وتجربة الميكروفون', 'data-href="#/voice"') +
+    moreItem('volume', 'c-blue', 'صوت مساعد سمرة', 'اختيار صوت عربي وتجربته', 'data-act="assistant-voices"') +
     `<div class="set-block"><div class="bl">${icon('bolt')}«دفع 25» تعني</div>` +
     seg('smallNumbersAreThousands', s.smallNumbersAreThousands ? 1 : 0, [[1, '25,000 (آلاف)'], [0, '25 دينار']], 'bool') + '</div>' +
     `<div class="set-block"><div class="bl">${icon('cash')}البيع بلا ذكر الدفع يُسجَّل</div>` +

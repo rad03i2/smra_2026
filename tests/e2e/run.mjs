@@ -168,7 +168,7 @@ async function main() {
   });
 
   await step('2. «سجّل»: «أحمد أخذ 3 قناني» ← زبون جديد + بيع نقدي', async () => {
-    await page.click('#tabs [data-act=rec]');
+    await page.evaluate(() => window.__app.actions.rec());
     await sheetOpen(page);
     await page.waitForTimeout(120);
     assert.equal(await page.evaluate(() => document.activeElement && document.activeElement.hasAttribute('data-rec-input')), false);
@@ -268,7 +268,7 @@ async function main() {
 
   await step('6. عشر جمل في «سجّل» تُسجَّل صحيحة', async () => {
     const before = await ixv(page);
-    await page.click('#tabs .tab-rec');
+    await page.evaluate(() => window.__app.actions.rec());
     await sheetOpen(page);
     const said = [
       'أحمد أخذ قنينتين ودفع 10',
@@ -289,7 +289,7 @@ async function main() {
       if (!ok) { bad.push(t + ' ← ' + (await page.textContent('[data-rec-preview]'))); await page.fill('[data-rec-input]', ''); continue; }
       await page.keyboard.press('Enter');
       await sheetGone(page);
-      await page.click('#tabs .tab-rec');
+      await page.evaluate(() => window.__app.actions.rec());
       await sheetOpen(page);
     }
     assert.deepEqual(bad, []);

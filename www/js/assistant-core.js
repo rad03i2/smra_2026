@@ -164,10 +164,20 @@ const followWords=new Set(('و زين طيب حجي حاج استاذ سيد م�
 function canFollow(s) {return s.split(' ').every(w=>!w||/^\d+$/.test(w)||followWords.has(w)||!!wordsToNumber([w],0)||['و','ب','بال','ال','ل','لل'].some(p=>w.startsWith(p)&&followWords.has(w.slice(p.length))));}
 const queryHelp='اسألني عن الديون أو المخزون أو البيع أو التسديد. مثلًا: شكد باقي على أحمد؟';
 function spoken(s) {
-  // الأرقام تُقرأ كلمات، ليكون نطق المال والعدد العربي أكثر اتساقًا.
+  // A voice gets pronounceable numbers, pauses, and common Iraqi bottle forms; the ledger text stays unchanged.
+  const counts=['صِفْر','واحدة','اثنين','ثلاث','أربع','خمس','سِتّ','سَبع','ثَمان','تِسع','عَشَر'];
   return String(s).replace(/(\d{1,2})\/(\d{1,2})\/(\d{4})/g,(_,d,m,y)=>'يوم '+numberWords(+d)+' شهر '+numberWords(+m)+' سنة '+numberWords(+y))
     .replace(/([\d,]+) دينار/g,(_,v)=>amountWords(+v.replace(/,/g,'')))
-    .replace(/[\d,]+/g,v=>numberWords(+v.replace(/,/g,'')));
+    .replace(/([\d,]+) (قنينة|قشرة)(?=\s|[.،:؛]|$)/g,(_,v,kind)=>{
+      const n=+v.replace(/,/g,''), bottle=kind==='قنينة', single=bottle?'قَنّينة':'قِشْرة';
+      if(n===1)return single+' وَحْدة';
+      if(n===2)return bottle?'قَنّينتين':'قِشْرتين';
+      if(n>=3&&n<=10)return counts[n]+' '+(bottle?'قَناني':'قِشِر');
+      return numberWords(n)+' '+single;
+    })
+    .replace(/[\d,]+/g,v=>numberWords(+v.replace(/,/g,'')))
+    .replace(/(^|\s)(عليه|عليهم|باقي|ممتلئة|أمانة|المعمل)(?=\s|[.،:؛]|$)/g,(_,a,w)=>a+({'عليه':'عَلَيه','عليهم':'عَلَيهِم','باقي':'بَاقي','ممتلئة':'مُمتَلِئة','أمانة':'أَمانة','المعمل':'المَعمَل'}[w]))
+    .replace(/\s*·\s*/g,'، ').replace(/\s*:\s*/g,'، ');
 }
 function result(text,ctx,extra) {return Object.assign({text,speech:spoken(text),context:ctx||{}},extra||{});}
 function balanceText(name,b) {return b>0?name+' باقي عليه '+money(b):b<0?name+' إله علينا '+money(-b):'حساب '+name+' صافٍ، ما عليه شي ولا إله شي.';}

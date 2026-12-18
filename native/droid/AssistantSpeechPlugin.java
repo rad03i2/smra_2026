@@ -1,12 +1,15 @@
 package com.gasagent.app;
 
 import android.content.Intent;
+import android.content.Context;
+import android.content.SharedPreferences;
 import android.os.Handler;
 import android.os.Looper;
 import android.speech.tts.TextToSpeech;
 import android.speech.tts.UtteranceProgressListener;
 import android.speech.tts.Voice;
 import com.getcapacitor.JSObject;
+import com.getcapacitor.JSArray;
 import com.getcapacitor.Plugin;
 import com.getcapacitor.PluginCall;
 import com.getcapacitor.PluginMethod;
@@ -14,6 +17,7 @@ import com.getcapacitor.annotation.CapacitorPlugin;
 import java.util.Locale;
 import java.util.Set;
 import java.util.ArrayList;
+import java.util.Collections;
 
 /** Lazy Android TTS, only an installed Arabic voice that reports no network requirement.
  * No bundled model, no remote assistant, no microphone, no disk files. */
@@ -25,7 +29,8 @@ public class AssistantSpeechPlugin extends Plugin {
     private boolean initializing, destroyed, ready;
     private int generation;
     private PluginCall utterance;
-    private String utteranceId, locale = "";
+    private String utteranceId, locale = "", selected = "";
+    private final ArrayList<Voice> availableVoices = new ArrayList<>();
     private int sequence;
     private Runnable speechTimeout;
     private Runnable initTimeout;
@@ -34,6 +39,20 @@ public class AssistantSpeechPlugin extends Plugin {
         JSObject r = new JSObject();
         r.put("state", state);
         r.put("locale", locale);
+        if ("ready".equals(state) || "no_arabic_voice".equals(state)) {
+            JSArray list = new JSArray();
+            for (Voice v : availableVoices) {
+                JSObject row = new JSObject();
+                row.put("id", v.getName());
+                row.put("locale", v.getLocale().toLanguageTag());
+                row.put("country", v.getLocale().getDisplayCountry(new Locale("ar")));
+                row.put("quality", v.getQuality());
+                list.put(row);
+            }
+            r.put("voices", list);
+            r.put("selected", selected);
+            r.put("preferred", prefs().getString("voice", ""));
+        }
         call.resolve(r);
     }
 
@@ -45,6 +64,7 @@ public class AssistantSpeechPlugin extends Plugin {
         initializing = true;
         final int gen = ++generation;
         try {
+            if (tts != null) { try { tts.shutdown(); } catch (RuntimeException ignored) {} tts = null; }
             tts = new TextToSpeech(getContext().getApplicationContext(), status ->
                 main.post(() -> initialized(gen, status)));
             initTimeout = () -> initialized(gen, TextToSpeech.ERROR);
@@ -54,11 +74,34 @@ public class AssistantSpeechPlugin extends Plugin {
         }
     }
 
+    private SharedPreferences prefs() {
+        return getContext().getSharedPreferences("assistant_speech", Context.MODE_PRIVATE);
+    }
     private int score(Voice v) {
-        // Country is a preference, not a guarantee that the device uses Iraqi dialect.
-        int score = v.getQuality() - v.getLatency() / 2;
-        if ("IQ".equalsIgnoreCase(v.getLocale().getCountry())) score += 1000;
-        return score;
+        // Prioritize quality. Iraqi locale is the tie breaker, not a promise of that accent.
+        return v.getQuality() * 10 - v.getLatency() / 4 +
+            ("IQ".equalsIgnoreCase(v.getLocale().getCountry()) ? 50 : 0);
+    }
+    private boolean useVoice(Voice v) {
+        if (tts.setVoice(v) != TextToSpeech.SUCCESS) return false;
+        Voice chosen = tts.getVoice();
+        if (chosen == null || chosen.isNetworkConnectionRequired() || !v.getName().equals(chosen.getName())) return false;
+        locale = v.getLocale().toLanguageTag();
+        selected = v.getName();
+        tts.setSpeechRate(0.97f);
+        tts.setPitch(1.0f);
+        return true;
+    }
+    private boolean choose(String preferred, boolean fallback) {
+        if (!preferred.isEmpty()) {
+            for (Voice v : availableVoices) if (preferred.equals(v.getName())) {
+                if (useVoice(v)) return true;
+                break;
+            }
+            if (!fallback) return false;
+        }
+        for (Voice v : availableVoices) if (useVoice(v)) return true;
+        return false;
     }
 
     private void initialized(int gen, int status) {
@@ -66,20 +109,21 @@ public class AssistantSpeechPlugin extends Plugin {
         initializing = false;
         if (initTimeout != null) main.removeCallbacks(initTimeout);
         boolean ok = false;
+        availableVoices.clear(); selected = "";
         if (status == TextToSpeech.SUCCESS && tts != null) {
             try {
                 Set<Voice> voices = tts.getVoices();
-                Voice best = null;
                 if (voices != null) for (Voice v : voices) {
                     if (v == null || v.getLocale() == null || !"ar".equals(v.getLocale().getLanguage())
                             || v.isNetworkConnectionRequired()
                             || (v.getFeatures() != null && v.getFeatures().contains(TextToSpeech.Engine.KEY_FEATURE_NOT_INSTALLED))) continue;
-                    if (best == null || score(v) > score(best)) best = v;
+                    availableVoices.add(v);
                 }
-                if (best != null && tts.setVoice(best) == TextToSpeech.SUCCESS) {
-                    locale = best.getLocale().toLanguageTag();
-                    tts.setSpeechRate(1.03f);
-                    tts.setPitch(1.0f);
+                Collections.sort(availableVoices, (a,b) -> {
+                    int byScore = Integer.compare(score(b), score(a));
+                    return byScore != 0 ? byScore : a.getName().compareTo(b.getName());
+                });
+                if (choose(prefs().getString("voice", ""), true)) {
                     tts.setOnUtteranceProgressListener(new UtteranceProgressListener() {
                         @Override public void onStart(String id) {}
                         @Override public void onDone(String id) { main.post(() -> finished(id, "done")); }
@@ -93,7 +137,7 @@ public class AssistantSpeechPlugin extends Plugin {
         ready = ok;
         if (!ok && tts != null) {
             try { tts.shutdown(); } catch (RuntimeException ignored) {}
-            tts = null; locale = "";
+            tts = null; locale = ""; selected = ""; availableVoices.clear();
         }
         ArrayList<PluginCall> calls = new ArrayList<>(waiters);
         waiters.clear();
@@ -101,6 +145,28 @@ public class AssistantSpeechPlugin extends Plugin {
     }
 
     @PluginMethod public void prepare(PluginCall call) { main.post(() -> ensure(call)); }
+
+    @PluginMethod public void selectVoice(PluginCall call) {
+        main.post(() -> {
+            if (!ready || destroyed || tts == null) { answer(call, "no_arabic_voice"); return; }
+            String id = call.getString("id", "");
+            boolean listed = id.isEmpty();
+            for (Voice v : availableVoices) if (id.equals(v.getName())) listed = true;
+            if (!listed) { answer(call, "unavailable"); return; }
+            stopCurrent();
+            try {
+                if (choose(id, false)) {
+                    prefs().edit().putString("voice", id).apply();
+                    answer(call, "ready");
+                    return;
+                }
+            } catch (RuntimeException ignored) {}
+            // A failed setVoice may have changed the current engine voice. Restore a known local voice.
+            try { ready = choose(prefs().getString("voice", ""), true); }
+            catch (RuntimeException ignored) { ready = false; }
+            answer(call, "unavailable");
+        });
+    }
 
     @PluginMethod public void speak(PluginCall call) {
         main.post(() -> {
@@ -142,7 +208,7 @@ public class AssistantSpeechPlugin extends Plugin {
         main.post(() -> {
             stopCurrent();
             // Invalidate the current selection so newly downloaded voices are checked next time.
-            ++generation; initializing = false; ready = false;
+            ++generation; initializing = false; ready = false; availableVoices.clear(); selected = ""; locale = "";
             if (initTimeout != null) main.removeCallbacks(initTimeout);
             if (tts != null) { try { tts.shutdown(); } catch(RuntimeException ignored) {} tts=null; }
             for (PluginCall c : waiters) answer(c,"unavailable");

@@ -3,6 +3,7 @@
 import { icon, toast, openSheet, confirmBox, topSheet as uiTop } from './ui.js';
 import { cleanTranscript } from './voice-model.js';
 import * as V from './voice.js';
+import { startAssistant } from './assistant.js';
 import { esc, fmtNum, fmtMoney, normAr, now, toLatin } from './util.js';
 import { haptic, sfx, fxFor } from './fx.js';
 import * as store from './store.js';
@@ -499,7 +500,7 @@ export function bindRecButton() {
     p.timer = setTimeout(() => {
       if (press !== p || document.hidden) return;
       const existing = uiTop();
-      if (existing && existing.el.classList.contains('rec-sheet')) {
+      if (existing && (existing.el.classList.contains('rec-sheet') || existing.el.classList.contains('assistant-sheet'))) {
         if (existing.el.dataset.saving === '1') return;
         existing.close('repeat');
       } else if (existing) return;
@@ -530,6 +531,11 @@ export function bindRecButton() {
       swallow = false;
       e.stopPropagation();
       e.preventDefault();
+      return;
     }
+    if (button.disabled) return;
+    e.stopPropagation();
+    e.preventDefault();
+    startAssistant();
   }, true);
 }

@@ -99,3 +99,14 @@ test('استعلام متكرر سريع مع فهرس 5000 زبون و50000 ح�
  for(let i=0;i<100;i++)expect(ask('شكد باقي على زبون اختبار 4999',d),/10 دينار/);
  assert.ok(performance.now()-begin<250,'100 warm balance questions should take under 250ms on test host');
 });
+
+test('النطق أوضح مع عدد القناني دون تغيير القيمة المعروضة أو الدفتر',()=>{
+ const ask=createAssistant();
+ const answer=ask('شكد اخذ رضوان يوم 15/12/2026',data);
+ assert.match(answer.text,/3 قنينة/);
+ assert.match(answer.speech,/ثلاث قَناني/);
+ const balance=ask('شكد باقي على رضوان',data);
+ assert.match(balance.text,/41,000 دينار/);
+ assert.match(balance.speech,/ألف/);
+ assert.match(balance.speech,/عَلَيه/);
+});
